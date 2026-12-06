@@ -45,6 +45,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -97,6 +98,7 @@ type Door struct {
 	version  string
 
 	slots chan struct{}
+	allow []netip.Prefix
 
 	// Seams for tests.
 	now          func() time.Time
@@ -115,6 +117,7 @@ func New(keys Keys, terminal Terminal, bridge Bridge, stateDir, version string) 
 	return &Door{
 		keys: keys, terminal: terminal, bridge: bridge, owned: newOwned(stateDir), version: version,
 		slots:        make(chan struct{}, maxInFlight),
+		allow:        DefaultAllow,
 		now:          time.Now,
 		sleep:        sleepCtx,
 		logf:         log.Printf,
@@ -134,6 +137,9 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// SetAllow narrows the source filter. See ParseAllow.
+func (d *Door) SetAllow(allow []netip.Prefix) { d.allow = allow }
+
 // ServeHTTP authenticates first and does nothing else for a caller who fails: no routing, no body
 // read, no distinct answer per path.
 func (d *Door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -142,6 +148,20 @@ func (d *Door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-d.slots }()
 	default:
 		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+
+	// A peer outside the allowed ranges is dropped: no status line, nothing to fingerprint, counted
+	// with the unauthenticated ones.
+	if !Allowed(d.allow, r.RemoteAddr) {
+		d.countRefusal()
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hj.Hijack(); err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 
@@ -207,7 +227,7 @@ func (d *Door) countRefusal() {
 	}
 	d.refused++
 	if !now.Before(d.refusedEnd) {
-		d.logf("agent door: refused %d unauthenticated request(s) in the last window", d.refused)
+		d.logf("agent door: refused %d request(s) (no valid key, or not from an allowed address) in the last window", d.refused)
 		d.refused = 0
 		d.refusedEnd = now.Add(refusalWindow)
 	}
@@ -218,7 +238,7 @@ func (d *Door) Flush() {
 	d.refusedMu.Lock()
 	defer d.refusedMu.Unlock()
 	if d.refused > 0 {
-		d.logf("agent door: refused %d unauthenticated request(s) in the last window", d.refused)
+		d.logf("agent door: refused %d request(s) (no valid key, or not from an allowed address) in the last window", d.refused)
 		d.refused = 0
 	}
 }

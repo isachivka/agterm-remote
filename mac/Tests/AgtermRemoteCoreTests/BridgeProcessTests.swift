@@ -286,6 +286,20 @@ struct BridgeProcessTests {
 
         let at = try #require(launcher.arguments.firstIndex(of: "--agent-listen"))
         #expect(launcher.arguments[at + 1] == "192.0.2.10:8446")
+        #expect(!launcher.arguments.contains("--agent-allow"))
+    }
+
+    @Test func agentAllowRidesOnlyWithAnAgentDoor() throws {
+        let narrowed = RecordingLauncher()
+        try bridge(narrowed).start(
+            listen: "0.0.0.0:8443", socket: nil, agentListen: "192.0.2.10:8446",
+            agentAllow: "192.0.2.20/32")
+        let at = try #require(narrowed.arguments.firstIndex(of: "--agent-allow"))
+        #expect(narrowed.arguments[at + 1] == "192.0.2.20/32")
+
+        let off = RecordingLauncher()
+        try bridge(off).start(listen: "0.0.0.0:8443", socket: nil, agentAllow: "192.0.2.20/32")
+        #expect(!off.arguments.contains("--agent-allow"))
     }
 
     @Test func constructingItLaunchesNothing() {

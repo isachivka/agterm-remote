@@ -747,7 +747,8 @@ final class MenuBarApp: NSObject, NSApplicationDelegate {
             try bridge.start(
                 listen: Address(address).listen(on: arrival), socket: nil,
                 advertise: address.displayed,
-                agentListen: AddressPreference.agentListen() ?? "")
+                agentListen: AddressPreference.agentListen() ?? "",
+                agentAllow: AddressPreference.agentAllow() ?? "")
         } catch {
             // A start that could not happen at all: the binary vanished between launch and now, or
             // macOS is holding it because the app arrived by download. The error's own words, not a

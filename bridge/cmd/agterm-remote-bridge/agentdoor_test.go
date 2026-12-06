@@ -61,7 +61,7 @@ func TestAnIssuedKeyOpensTheAgentDoorAndARevokeClosesIt(t *testing.T) {
 	}
 	client := agterm.New(filepath.Join(t.TempDir(), "absent.sock"))
 	addr := freeAddr(t)
-	stop, err := serveAgentDoor(addr, stateDir, client, api.New(client, ""), &tls.Config{Certificates: []tls.Certificate{pair}})
+	stop, err := serveAgentDoor(addr, "", stateDir, client, api.New(client, ""), &tls.Config{Certificates: []tls.Certificate{pair}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +122,18 @@ func TestAgentKeyRefusesUsageMistakes(t *testing.T) {
 	} {
 		if _, _, code := runKeyCommand(t, args...); code == 0 {
 			t.Errorf("%v exited 0", args)
+		}
+	}
+}
+
+func TestTheAgentDoorRefusesAWildcardOrPublicBindAndABroadAllow(t *testing.T) {
+	client := agterm.New(filepath.Join(t.TempDir(), "absent.sock"))
+	for _, c := range []struct{ addr, allow string }{
+		{"0.0.0.0:0", ""}, {"[::]:0", ""}, {"203.0.113.5:0", ""}, {"127.0.0.1:0", "0.0.0.0/0"},
+	} {
+		if stop, err := serveAgentDoor(c.addr, c.allow, t.TempDir(), client, api.New(client, ""), &tls.Config{}); err == nil {
+			stop()
+			t.Errorf("%s allow=%q served", c.addr, c.allow)
 		}
 	}
 }

@@ -232,6 +232,8 @@ public final class BridgeProcess: @unchecked Sendable {
     private var socketPath: String?
     /// Where the agent door listens, or empty for no agent door. See `start(listen:socket:advertise:agentListen:)`.
     private var agentListenAddress = ""
+    /// The agent door's source ranges, or empty for the bridge's default (loopback and RFC 1918).
+    private var agentAllowRanges = ""
     private var launches = 0
     private var startedRunningAt = Date(timeIntervalSince1970: 0)
     private var pid: Int32?
@@ -336,7 +338,8 @@ public final class BridgeProcess: @unchecked Sendable {
     ///   Empty, the default, means no agent door at all: it is remote code execution by design and
     ///   exists only when the owner set an address for it.
     public func start(
-        listen: String, socket: String?, advertise: String = "", agentListen: String = ""
+        listen: String, socket: String?, advertise: String = "", agentListen: String = "",
+        agentAllow: String = ""
     ) throws {
         try lock.withLock {
             if case .running = _state { return }
@@ -349,6 +352,7 @@ public final class BridgeProcess: @unchecked Sendable {
             dialAddress = advertise
             socketPath = socket
             agentListenAddress = agentListen
+            agentAllowRanges = agentAllow
             // Pressing Start after a failure is a fresh five. The owner has just done something about
             // the port, or the binary, and a counter that remembered would refuse to try.
             launches = 0
@@ -464,6 +468,9 @@ public final class BridgeProcess: @unchecked Sendable {
         // Absent unless the owner set one. No agent door is the default and stays the default.
         if !agentListenAddress.isEmpty {
             argv += ["--agent-listen", agentListenAddress]
+            if !agentAllowRanges.isEmpty {
+                argv += ["--agent-allow", agentAllowRanges]
+            }
         }
         return argv
     }

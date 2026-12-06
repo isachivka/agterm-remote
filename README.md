@@ -116,6 +116,12 @@ agterm-remote-bridge agent-key list --state-dir <state dir>
 agterm-remote-bridge agent-key revoke assistant --state-dir <state dir>  # effective immediately
 ```
 
+It is for your own network only. `--agent-listen` must be a literal loopback or private address
+(not the wildcard, not a public one), and connections are accepted only from loopback and the RFC 1918
+ranges, or from the narrower set given with `--agent-allow <cidr,...>` (the Mac app passes the
+`agentAllow` default). Anything else is dropped without an answer. Do not publish the port through a
+router or a proxy.
+
 It is its own port, never the phone's: the phone's pinned mTLS path is unchanged and unreachable
 with a key. Tools: `list_sessions`, `start_agent`, `create_session`, `send_text`, `read_screen`,
 `close_session`. A key sees only the sessions it created unless issued with `--scope all`, never

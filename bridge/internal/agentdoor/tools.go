@@ -257,19 +257,32 @@ func resolveCwd(key agentkey.Key, requested string) (string, error) {
 	if !filepath.IsAbs(requested) {
 		return "", errors.New("cwd must be an absolute path")
 	}
-	resolved, err := filepath.EvalSymlinks(filepath.Clean(requested))
+	// Confined twice: lexically BEFORE the file system is touched with anything the caller sent, and
+	// again after symlinks are resolved, so a link inside the root cannot lead out of it.
+	cleaned := filepath.Clean(requested)
+	if !within(root, cleaned) && !within(filepath.Clean(key.CwdRoot), cleaned) {
+		return "", fmt.Errorf("cwd must be inside %s", root)
+	}
+	resolved, err := filepath.EvalSymlinks(cleaned)
 	if err != nil {
 		return "", errors.New("cwd does not exist")
+	}
+	if !within(root, resolved) {
+		return "", fmt.Errorf("cwd must be inside %s", root)
 	}
 	info, err := os.Stat(resolved)
 	if err != nil || !info.IsDir() {
 		return "", errors.New("cwd is not a directory")
 	}
-	rel, err := filepath.Rel(root, resolved)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("cwd must be inside %s", root)
-	}
 	return resolved, nil
+}
+
+// within reports whether path is root or below it. Both must be clean and absolute.
+func within(root, path string) bool {
+	if path == root {
+		return true
+	}
+	return strings.HasPrefix(path, strings.TrimSuffix(root, string(filepath.Separator))+string(filepath.Separator))
 }
 
 func label(name string) (string, error) {

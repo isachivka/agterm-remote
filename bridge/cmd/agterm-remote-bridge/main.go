@@ -126,7 +126,8 @@ func main() {
 	lanCert := flag.String("lan-cert", "", "certificate for the on-link hop; set with -lan-key to supply your own instead of the minted one")
 	lanKey := flag.String("lan-key", "", "key for -lan-cert")
 	parentPID := flag.Int("parent-pid", 0, "exit when this pid goes away; 0 disables")
-	agentListen := flag.String("agent-listen", "", "host:port for the agent door (MCP over HTTP, API keys); empty means no agent door")
+	agentListen := flag.String("agent-listen", "", "LAN ip:port for the agent door (MCP over HTTP, API keys); empty means no agent door")
+	agentAllow := flag.String("agent-allow", "", "comma-separated CIDRs the agent door accepts connections from; default loopback and RFC 1918")
 	flag.Parse()
 
 	if *listen == "" || *stateDir == "" {
@@ -146,7 +147,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	if err := run(*listen, *advertise, *socket, *stateDir, *logPath, *lanCert, *lanKey, *parentPID, *agentListen); err != nil {
+	if err := run(*listen, *advertise, *socket, *stateDir, *logPath, *lanCert, *lanKey, *parentPID, *agentListen, *agentAllow); err != nil {
 		log.Fatalf("agterm-remote-bridge: %v", err)
 	}
 }
@@ -190,7 +191,7 @@ func checkLanFlags(lanCert, lanKey string) error {
 	return nil
 }
 
-func run(listenAddr, advertiseAddr, socketPath, stateDir, logPath string, lanCert, lanKey string, parentPID int, agentListen string) error {
+func run(listenAddr, advertiseAddr, socketPath, stateDir, logPath string, lanCert, lanKey string, parentPID int, agentListen, agentAllow string) error {
 	// The log first, so that everything below reports where the owner will look for it rather than
 	// on a stderr the parent may not be keeping.
 	if logPath != "" {
@@ -362,7 +363,7 @@ func run(listenAddr, advertiseAddr, socketPath, stateDir, logPath string, lanCer
 	// LAN address, which does not exist when the laptop is elsewhere - and a phone that stops working
 	// on the road because an assistant at home cannot reach the Mac would be the wrong trade.
 	if agentListen != "" {
-		stopDoor, err := serveAgentDoor(agentListen, stateDir, client, handler, &tls.Config{
+		stopDoor, err := serveAgentDoor(agentListen, agentAllow, stateDir, client, handler, &tls.Config{
 			Certificates: []tls.Certificate{pair},
 			MinVersion:   tls.VersionTLS12,
 		})

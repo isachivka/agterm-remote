@@ -31,9 +31,17 @@ const agentDoorVersion = "agent-door-1"
 // The port goes through internal/hop like the phone's does, so a TLS-terminating proxy that insists
 // on HTTPS to its backend and a client on the LAN speaking plain HTTP are both answered. The
 // certificate authenticates nothing; the key does.
-func serveAgentDoor(addr, stateDir string, client *agterm.Client, handler *api.Handler, hopTLS *tls.Config) (func(), error) {
+func serveAgentDoor(addr, allowSpec, stateDir string, client *agterm.Client, handler *api.Handler, hopTLS *tls.Config) (func(), error) {
+	if err := agentdoor.CheckBind(addr); err != nil {
+		return nil, err
+	}
+	allow, err := agentdoor.ParseAllow(allowSpec)
+	if err != nil {
+		return nil, err
+	}
 	keys := agentkey.Open(stateDir)
 	door := agentdoor.New(keys, client, handler, stateDir, agentDoorVersion)
+	door.SetAllow(allow)
 
 	tcp, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -61,7 +69,7 @@ func serveAgentDoor(addr, stateDir string, client *agterm.Client, handler *api.H
 	if err != nil {
 		log.Printf("agent door: listening on %s, but the key file cannot be read (%v): no key will be accepted", tcp.Addr(), err)
 	} else {
-		log.Printf("agent door: listening on %s (MCP at %s), %d key(s)", tcp.Addr(), agentdoor.Path, len(listed))
+		log.Printf("agent door: listening on %s (MCP at %s), %d key(s), sources %v", tcp.Addr(), agentdoor.Path, len(listed), allow)
 	}
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
