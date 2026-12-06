@@ -13,6 +13,17 @@ struct AddressPreferenceTests {
         ScratchDefaults(suite: "address-preference-\(name)-\(UUID().uuidString)")
     }
 
+    @Test func theAgentDoorIsOffUntilAnAddressIsSet() {
+        let store = scratch()
+        defer { store.discard() }
+
+        #expect(AddressPreference.agentListen(from: store.defaults) == nil)
+        store.defaults.set("   ", forKey: AddressPreference.agentListenKey)
+        #expect(AddressPreference.agentListen(from: store.defaults) == nil)
+        store.defaults.set(" 192.0.2.10:8446\n", forKey: AddressPreference.agentListenKey)
+        #expect(AddressPreference.agentListen(from: store.defaults) == "192.0.2.10:8446")
+    }
+
     @Test func anAddressSurvivesTheRoundTrip() throws {
         let store = scratch()
         defer { store.discard() }

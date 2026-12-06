@@ -114,7 +114,10 @@ var emittable = map[string]string{
 	"session.new": "Calibration, 2026-07-30, extended on 2026-07-31: calibration " +
 		"needs a session whose contents the bridge chose, AND the owner creates their own from the " +
 		"phone. Calibration's is closed in the same operation; the owner's is never closed by us. " +
-		"Both re-target: agterm focuses what it creates.",
+		"Both re-target: agterm focuses what it creates. 2026-12-06: the agent door creates " +
+		"sessions for a key-authorised agent, with a cwd confined to the key's root and the OWNER's " +
+		"agent command, always noSelect, under one owner-named workspace; never closed except by " +
+		"that key's own close_session on a session it created.",
 
 	// **THE CREATE PAIR, 2026-07-31.** The owner asked, from the session list, to be able to create
 	// a new session or a new workspace.

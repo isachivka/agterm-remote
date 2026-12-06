@@ -52,10 +52,16 @@ import (
 // Dispatched on the bare first argument, BEFORE the daemon's flag set is parsed, so the daemon's
 // flags stay exactly as they are and a subcommand can have its own.
 func subcommand(args []string, stdout, stderr io.Writer, say func(string)) (handled bool, code int) {
-	if len(args) == 0 || args[0] != "undo-fit" {
+	if len(args) == 0 {
 		return false, 0
 	}
-	return true, undoFit(args[1:], stdout, stderr, say)
+	switch args[0] {
+	case "undo-fit":
+		return true, undoFit(args[1:], stdout, stderr, say)
+	case "agent-key":
+		return true, agentKeyCommand(args[1:], stdout, stderr)
+	}
+	return false, 0
 }
 
 // undoFit is the subcommand's body: parse its flags, ask the bridge, say what happened.

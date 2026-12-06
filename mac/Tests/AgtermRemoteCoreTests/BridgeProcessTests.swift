@@ -270,6 +270,24 @@ struct BridgeProcessTests {
         #expect(launcher.arguments.contains("/somewhere/else.socket"))
     }
 
+    @Test func noAgentDoorIsOpenedUnlessOneWasAskedFor() throws {
+        let launcher = RecordingLauncher()
+
+        try bridge(launcher).start(listen: "0.0.0.0:8443", socket: nil)
+
+        #expect(!launcher.arguments.contains("--agent-listen"))
+    }
+
+    @Test func anAgentDoorIsPassedWhenOneWasAskedFor() throws {
+        let launcher = RecordingLauncher()
+
+        try bridge(launcher).start(
+            listen: "0.0.0.0:8443", socket: nil, agentListen: "192.0.2.10:8446")
+
+        let at = try #require(launcher.arguments.firstIndex(of: "--agent-listen"))
+        #expect(launcher.arguments[at + 1] == "192.0.2.10:8446")
+    }
+
     @Test func constructingItLaunchesNothing() {
         let launcher = RecordingLauncher()
 

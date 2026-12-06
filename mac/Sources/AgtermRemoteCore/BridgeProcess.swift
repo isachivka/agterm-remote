@@ -230,6 +230,8 @@ public final class BridgeProcess: @unchecked Sendable {
     /// What the QR code should name. See `start(listen:socket:advertise:)`.
     private var dialAddress = ""
     private var socketPath: String?
+    /// Where the agent door listens, or empty for no agent door. See `start(listen:socket:advertise:agentListen:)`.
+    private var agentListenAddress = ""
     private var launches = 0
     private var startedRunningAt = Date(timeIntervalSince1970: 0)
     private var pid: Int32?
@@ -330,7 +332,12 @@ public final class BridgeProcess: @unchecked Sendable {
     ///   owner's router forwards to, and `0.0.0.0` is every interface rather than one anything can
     ///   dial. Empty means they are the same, which is the straight-through case and the one a person
     ///   running the bridge by hand gets.
-    public func start(listen: String, socket: String?, advertise: String = "") throws {
+    /// - Parameter agentListen: where the bridge's agent door (MCP over HTTP, API keys) listens.
+    ///   Empty, the default, means no agent door at all: it is remote code execution by design and
+    ///   exists only when the owner set an address for it.
+    public func start(
+        listen: String, socket: String?, advertise: String = "", agentListen: String = ""
+    ) throws {
         try lock.withLock {
             if case .running = _state { return }
             if isQuarantined(executable) {
@@ -341,6 +348,7 @@ public final class BridgeProcess: @unchecked Sendable {
             listenAddress = listen
             dialAddress = advertise
             socketPath = socket
+            agentListenAddress = agentListen
             // Pressing Start after a failure is a fresh five. The owner has just done something about
             // the port, or the binary, and a counter that remembered would refuse to try.
             launches = 0
@@ -452,6 +460,10 @@ public final class BridgeProcess: @unchecked Sendable {
         // learn that path — see BoundaryTests.
         if let socketPath, !socketPath.isEmpty {
             argv += ["--socket", socketPath]
+        }
+        // Absent unless the owner set one. No agent door is the default and stays the default.
+        if !agentListenAddress.isEmpty {
+            argv += ["--agent-listen", agentListenAddress]
         }
         return argv
     }

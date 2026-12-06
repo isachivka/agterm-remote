@@ -99,6 +99,30 @@ again. There are two ways off: press Fit on the phone, or run **Undo phone fit**
 command palette on the Mac - the bridge installs that command in `keymap.conf`, inside a fenced
 block it maintains, and touches nothing else in the file.
 
+## The agent door (optional, off by default)
+
+Besides the phone, the bridge can serve a second, separate door for programs: an MCP server over
+streamable HTTP, authorised by API keys, so an assistant running on another machine can open a
+session on this Mac, start a coding agent in it with a task, read its screen and answer it.
+
+**This is remote code execution as you, by design.** It exists only when you give the bridge
+`--agent-listen host:port` (the Mac app passes it when `agentListenAddress` is set with
+`defaults write dev.isachivka.agtermremote agentListenAddress <host:port>`), and it accepts only keys
+you issue on this Mac:
+
+```
+agterm-remote-bridge agent-key add assistant --state-dir <state dir>     # prints the key once
+agterm-remote-bridge agent-key list --state-dir <state dir>
+agterm-remote-bridge agent-key revoke assistant --state-dir <state dir>  # effective immediately
+```
+
+It is its own port, never the phone's: the phone's pinned mTLS path is unchanged and unreachable
+with a key. Tools: `list_sessions`, `start_agent`, `create_session`, `send_text`, `read_screen`,
+`close_session`. A key sees only the sessions it created unless issued with `--scope all`, never
+closes anything it did not create, starts sessions only under its `--cwd-root`, and runs only the
+`--agent-command` you chose when issuing it. Every call is logged with the key's name; typed text,
+prompts and screens are not. The reasoning is in `bridge/internal/agentdoor`.
+
 ## Build and test
 
 ```
