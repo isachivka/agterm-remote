@@ -55,6 +55,31 @@ public enum AddressPreference {
     /// is what every address is until something has actually come through it — see [provenAt].
     public static let provenKey = "addressProvenAt"
 
+    /// Where the bridge's agent door listens (`host:port`), set by the owner with
+    /// `defaults write dev.isachivka.agtermremote agentListenAddress <host:port>`. Absent means no
+    /// agent door. Deliberately not in the settings window yet: it opens a key-authenticated way to
+    /// run things on this Mac, and turning it on should be a decision somebody types.
+    public static let agentListenKey = "agentListenAddress"
+
+    /// Which source addresses the agent door accepts (`--agent-allow`, comma-separated CIDRs),
+    /// set with `defaults write dev.isachivka.agtermremote agentAllow <cidr,...>`. Absent means
+    /// the bridge's default: loopback and the private ranges.
+    public static let agentAllowKey = "agentAllow"
+
+    /// The agent door's source ranges, trimmed, or nil when none are set.
+    public static func agentAllow(from defaults: UserDefaults = .standard) -> String? {
+        guard let raw = defaults.string(forKey: agentAllowKey) else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// The agent door's address, trimmed, or nil when none is set.
+    public static func agentListen(from defaults: UserDefaults = .standard) -> String? {
+        guard let raw = defaults.string(forKey: agentListenKey) else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     /// Reads the address, or says why not.
     public static func read(from defaults: UserDefaults = .standard) -> Result<DialAddress, ReadFailure> {
         guard let stored = defaults.string(forKey: key), !stored.isEmpty else { return .failure(.unset) }

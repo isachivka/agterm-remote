@@ -169,6 +169,13 @@ type args struct {
 	// fractional cursor x, so an int could not express every width the sidebar can reach, and
 	// agterm's author said so when he added the command (discussion #511).
 	SidebarWidth float64 `json:"sidebarWidth,omitempty"`
+	// Cwd, NoSelect, WorkspaceName and CreateWorkspace belong to the agent door's session.new
+	// alone - see [Client.NewAgentSession], and [args.Workspace] for why the phone's create never
+	// uses the name form. Wire names read off agtermctl itself on 2026-12-06.
+	Cwd             string `json:"cwd,omitempty"`
+	NoSelect        bool   `json:"noSelect,omitempty"`
+	WorkspaceName   string `json:"workspaceName,omitempty"`
+	CreateWorkspace bool   `json:"createWorkspace,omitempty"`
 }
 
 type response struct {
@@ -435,6 +442,11 @@ type Session struct {
 	// omitempty is right on THIS struct and wrong on api.Session — see the note there. Here it merely
 	// describes how agterm encodes; there it would destroy a state.
 	Status string `json:"status,omitempty"`
+	// Cwd is the primary pane's working directory as the shell last reported it, and Foreground the
+	// argv of what runs in the foreground of that pane - empty for a bare shell prompt. Read by the
+	// agent door alone: it lists them, and it waits on Foreground to know an agent it launched is up.
+	Cwd        string   `json:"cwd,omitempty"`
+	Foreground []string `json:"foreground,omitempty"`
 	// FontSize is this session's terminal font in points. It moves the CELL, so a fit measured at one
 	// size does not hold at another - see the detector in internal/resize.
 	FontSize int `json:"fontSize,omitempty"`
@@ -907,6 +919,55 @@ func (c *Client) NewSessionIn(ctx context.Context, workspaceID string) (string, 
 	res, err := c.call(ctx, request{
 		Cmd:  "session.new",
 		Args: &args{Workspace: workspaceID},
+	})
+	if err != nil {
+		return "", err
+	}
+	if res.ID == "" {
+		return "", fmt.Errorf("%w: session.new answered without an id", ErrUnavailable)
+	}
+	return res.ID, nil
+}
+
+// AgentSession is what the agent door may ask session.new for. Every field is decided by the door
+// from the owner's key configuration or checked by it before it gets here - see internal/agentdoor.
+type AgentSession struct {
+	// Cwd is an absolute directory, already resolved and confined to the key's root.
+	Cwd string
+	// Command is the OWNER's agent command from the key file, or empty for a login shell. Never text
+	// an agent sent.
+	Command string
+	// Name is a label already checked by keys.Label, or empty for agterm's default.
+	Name string
+	// Workspace is the owner-configured workspace NAME the door files its sessions under.
+	Workspace string
+}
+
+// NewAgentSession creates a session for the agent door, in the background, and returns its id.
+//
+// # Why this is a third creator and not a flag on the other two
+//
+// [Client.NewSessionIn] exists for the phone and sends no command and no cwd by construction; that
+// guarantee is asserted by a test and stays true. The agent door is a different caller with a
+// different authorisation (a revocable key, not a pinned phone) and it needs both: a directory to
+// work in, and the owner's agent started in it. Keeping it apart keeps each path's promise intact.
+//
+// **noSelect is always set**: an agent working on the owner's Mac must not move the owner's
+// selection or focus. **The workspace is addressed by name with createWorkspace**, which is the
+// idempotent form [args.Workspace] warns about - and here that is the point: every session the door
+// creates is filed under ONE workspace the owner named, created on first use, so they are visible
+// together and never mixed into the owner's own groups by accident of an id.
+func (c *Client) NewAgentSession(ctx context.Context, s AgentSession) (string, error) {
+	res, err := c.call(ctx, request{
+		Cmd: "session.new",
+		Args: &args{
+			Cwd:             s.Cwd,
+			Command:         s.Command,
+			Name:            s.Name,
+			WorkspaceName:   s.Workspace,
+			CreateWorkspace: s.Workspace != "",
+			NoSelect:        true,
+		},
 	})
 	if err != nil {
 		return "", err

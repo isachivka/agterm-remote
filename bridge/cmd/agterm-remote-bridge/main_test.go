@@ -286,7 +286,7 @@ func TestTheReadyLineIsPrintedOnceTheListenerIsBound(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- run(addr, "", filepath.Join(t.TempDir(), "absent.sock"), t.TempDir(), "", "", "", 0)
+		done <- run(addr, "", filepath.Join(t.TempDir(), "absent.sock"), t.TempDir(), "", "", "", 0, "", "")
 	}()
 
 	deadline := time.Now().Add(20 * time.Second)
@@ -391,7 +391,7 @@ func TestTheOnLinkHopAnswersATlsClientWhenGivenACertificate(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- run(addr, "", filepath.Join(t.TempDir(), "absent.sock"), t.TempDir(), "",
-			certPath, keyPath, 0)
+			certPath, keyPath, 0, "", "")
 	}()
 
 	deadline := time.Now().Add(20 * time.Second)
@@ -444,7 +444,7 @@ func TestOnLinkTlsMintsItsOwnCertificateWhenGivenNoFiles(t *testing.T) {
 
 	go func() {
 		_ = run(addr, "", filepath.Join(t.TempDir(), "absent.sock"), stateDir, "",
-			"", "", 0)
+			"", "", 0, "", "")
 	}()
 
 	deadline := time.Now().Add(20 * time.Second)
@@ -507,7 +507,7 @@ func TestWithoutACertificateTheOnLinkHopIsMintedAndAnswersBoth(t *testing.T) {
 
 	go func() {
 		_ = run(addr, "", filepath.Join(t.TempDir(), "absent.sock"), t.TempDir(), "",
-			"", "", 0)
+			"", "", 0, "", "")
 	}()
 
 	deadline := time.Now().Add(20 * time.Second)
@@ -607,7 +607,7 @@ func TestTheLogFileDoesNotTakeTheReadyLineOffStderr(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- run(addr, "", filepath.Join(t.TempDir(), "absent.sock"), t.TempDir(), logPath, "", "", 0)
+		done <- run(addr, "", filepath.Join(t.TempDir(), "absent.sock"), t.TempDir(), logPath, "", "", 0, "", "")
 	}()
 	deadline := time.Now().Add(20 * time.Second)
 	for !strings.Contains(said.String(), readyLine) {
