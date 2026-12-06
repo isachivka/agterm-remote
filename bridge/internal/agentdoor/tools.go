@@ -267,7 +267,12 @@ func resolveCwd(key agentkey.Key, requested string) (string, error) {
 	if err != nil {
 		return "", errors.New("cwd does not exist")
 	}
-	if !within(root, resolved) {
+	// Inline rather than through within(), so the guards sit where a static analyser can see them.
+	// A resolved path has no `..` element; one that still contains `..` is refused outright.
+	if strings.Contains(resolved, "..") {
+		return "", errors.New("cwd must not contain ..")
+	}
+	if resolved != root && !strings.HasPrefix(resolved, strings.TrimSuffix(root, string(filepath.Separator))+string(filepath.Separator)) {
 		return "", fmt.Errorf("cwd must be inside %s", root)
 	}
 	info, err := os.Stat(resolved)
