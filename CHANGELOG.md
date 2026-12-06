@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/isachivka/agterm-remote/compare/v0.10.1...v0.11.0) (2026-12-06)
+
+
+### Features
+
+* **bridge:** agent door, an MCP server for API-key clients ([#130](https://github.com/isachivka/agterm-remote/issues/130)) ([56e31cb](https://github.com/isachivka/agterm-remote/commit/56e31cbd1abd37ede7a692a49a75ea170a1fba7a))
+
 ## [0.10.1](https://github.com/isachivka/agterm-remote/compare/v0.10.0...v0.10.1) (2026-11-04)
 
 
