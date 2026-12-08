@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.2](https://github.com/isachivka/agterm-remote/compare/v0.11.1...v0.11.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **bridge:** type into panes on zmx 1.x daemons again ([#134](https://github.com/isachivka/agterm-remote/issues/134)) ([cb1fa21](https://github.com/isachivka/agterm-remote/commit/cb1fa2136a8a414ee06c962be57467c675b488cb))
+
 ## [0.11.1](https://github.com/isachivka/agterm-remote/compare/v0.11.0...v0.11.1) (2026-12-08)
 
 
