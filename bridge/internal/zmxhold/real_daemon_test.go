@@ -33,6 +33,11 @@ func TestRealDaemonHold(t *testing.T) {
 	if socket == "" || pidText == "" {
 		t.Skip("set BOS_REAL_ZMX_SOCKET and BOS_REAL_ZMX_PID to a scratch daemon of your own")
 	}
+	// The daemon's wire format: zmx 1.x unless BOS_REAL_ZMX_PROTOCOL=legacy names a pre-1.0 one.
+	proto := zmxhold.ProtocolV1
+	if os.Getenv("BOS_REAL_ZMX_PROTOCOL") == "legacy" {
+		proto = zmxhold.ProtocolLegacy
+	}
 	pid, err := strconv.Atoi(pidText)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +71,7 @@ func TestRealDaemonHold(t *testing.T) {
 	t.Logf("before: %+v\n%s", original, history())
 
 	tall := zmxhold.Size{Rows: 200, Cols: 80}
-	h, err := zmxhold.Open(ctx, socket, tall)
+	h, err := zmxhold.Open(ctx, socket, proto, tall)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +91,7 @@ func TestRealDaemonHold(t *testing.T) {
 	t.Logf("released: %+v", read())
 
 	// The bridge dies with the hold live: the daemon clears its leader, the pty stays tall.
-	h, err = zmxhold.Open(ctx, socket, tall)
+	h, err = zmxhold.Open(ctx, socket, proto, tall)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +102,7 @@ func TestRealDaemonHold(t *testing.T) {
 	_ = h.Close()
 	time.Sleep(500 * time.Millisecond)
 	t.Logf("after a dead hold: %+v", read())
-	if err := zmxhold.Restore(ctx, socket, original); err != nil {
+	if err := zmxhold.Restore(ctx, socket, proto, original); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(500 * time.Millisecond)
@@ -116,7 +121,7 @@ func TestRealDaemonHold(t *testing.T) {
 	}
 	theirs := read()
 	t.Logf("their size: %+v", theirs)
-	h, err = zmxhold.Open(ctx, socket, tall)
+	h, err = zmxhold.Open(ctx, socket, proto, tall)
 	if err != nil {
 		t.Fatal(err)
 	}
