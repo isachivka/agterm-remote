@@ -25,6 +25,31 @@ func TestCleanKeepsSGRAndDropsEveryOtherEscape(t *testing.T) {
 	}
 }
 
+// The shape a live dump carried on 2026-12-08 for a Claude Code answer with non-ASCII text: an indent and the
+// gaps between words written as cursor-forward, not as spaces.
+func TestCleanTurnsCursorForwardIntoSpaces(t *testing.T) {
+	in := "\x1b[2Cdéjà\x1b[1Cvu\x1b[Ccheckout\x1b[0C.\r\n\x1b[1mbold text\x1b[0m\x1b[3C|"
+	got := Clean(in)
+	want := "  déjà vu checkout .\n\x1b[1mbold text\x1b[0m   |"
+	if got != want {
+		t.Fatalf("Clean:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestCleanCapsAHugeCursorForward(t *testing.T) {
+	got := Clean("a\x1b[99999999999Cb")
+	if got != "a"+strings.Repeat(" ", maxForward)+"b" {
+		t.Fatalf("Clean did not cap the move: %d bytes", len(got))
+	}
+}
+
+func TestCleanKeepsOtherCursorMovesOut(t *testing.T) {
+	got := Clean("a\x1b[2Db\x1b[?5C\x1b[1;2Cc")
+	if got != "abc" {
+		t.Fatalf("Clean = %q", got)
+	}
+}
+
 func TestCleanDropsTrailingBlankRows(t *testing.T) {
 	got := Clean("a\r\n\x1b[0m   \r\n\r\n\x1b[53;3H")
 	if got != "a" {

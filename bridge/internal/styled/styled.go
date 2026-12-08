@@ -71,6 +71,10 @@ func History(ctx context.Context, executable, socketDir, daemon string) (string,
 // Clean reduces a --vt dump to text and SGR: every other escape sequence is removed, CRLF becomes
 // LF, and trailing rows that hold nothing but whitespace and resets are dropped, so `lines` counts
 // content rows the way agterm's own `--lines` does.
+//
+// A cursor-forward (`ESC[nC`) becomes n spaces rather than nothing. The formatter writes cells a
+// program never drew - the gaps Claude Code leaves between words and before an indented line - as a
+// cursor move, not as spaces; dropping it glued the words together on the phone (2026-12-08).
 func Clean(dump string) string {
 	var out strings.Builder
 	out.Grow(len(dump))
@@ -86,6 +90,8 @@ func Clean(dump string) string {
 		seq, n := escape(dump[i:])
 		if isSGR(seq) {
 			out.WriteString(seq)
+		} else if cols, ok := cursorForward(seq); ok {
+			out.WriteString(strings.Repeat(" ", cols))
 		}
 		i += n
 	}
@@ -153,6 +159,34 @@ func sgrState(s string) string {
 		live = append(live, seq)
 	}
 	return strings.Join(live, "")
+}
+
+// maxForward caps one cursor-forward: wider than any terminal row, so a real gap is never cut, and
+// a malformed count cannot make the bridge allocate without bound.
+const maxForward = 1000
+
+// cursorForward reports whether seq is `ESC [ <digits> C` and how many columns it moves; an empty
+// or zero count is one column, as in a terminal.
+func cursorForward(seq string) (int, bool) {
+	if len(seq) < 3 || seq[0] != 0x1b || seq[1] != '[' || seq[len(seq)-1] != 'C' {
+		return 0, false
+	}
+	cols := 0
+	for _, c := range seq[2 : len(seq)-1] {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		if cols < maxForward {
+			cols = cols*10 + int(c-'0')
+		}
+	}
+	if cols == 0 {
+		cols = 1
+	}
+	if cols > maxForward {
+		cols = maxForward
+	}
+	return cols, true
 }
 
 // isSGR reports whether seq is `ESC [ <digits and semicolons> m`. A private-parameter CSI such as
