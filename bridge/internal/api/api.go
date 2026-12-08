@@ -394,7 +394,7 @@ type Handler struct {
 	ptySize func(pid int) (ptysize.Size, error)
 	// openHold connects to a daemon and claims the pty. A field so a test can stand in a daemon that
 	// drops the connection partway through a claim; production is zmxhold.Open.
-	openHold func(ctx context.Context, socketPath string, size zmxhold.Size) (*zmxhold.Hold, error)
+	openHold func(ctx context.Context, socketPath string, proto zmxhold.Protocol, size zmxhold.Size) (*zmxhold.Hold, error)
 	// now is the clock the hold check paces itself by. Injectable so a test can move it two seconds
 	// without waiting two seconds.
 	now func() time.Time

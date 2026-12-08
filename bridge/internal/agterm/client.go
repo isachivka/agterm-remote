@@ -256,6 +256,19 @@ type ZmxEntry struct {
 	// which agterm passes through. It is how the tall fit finds the pty to read its size from:
 	// `ps -o tty=` on this pid names the device. Zero when agterm or zmx reported none.
 	LeaderPID int32 `json:"leaderPID"`
+	// Outdated is agterm saying the daemon runs an older zmx than the one it ships - a pane opened
+	// before agterm was updated. It decides the wire format a hold on it must speak: see
+	// zmxhold.Protocol. Absent (false) for a daemon on the current zmx.
+	Outdated bool `json:"outdated"`
+}
+
+// ZmxProtocol is the wire format of this daemon. agterm 0.45.0 ships zmx 1.0.1, so a daemon it does
+// not call outdated speaks 1.x.
+func (e ZmxEntry) ZmxProtocol() uint8 {
+	if e.Outdated {
+		return 0
+	}
+	return 1
 }
 
 // Window is one agterm window, as `window.list` reports it.

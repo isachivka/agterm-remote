@@ -14,6 +14,9 @@
 //
 // # The protocol, as the daemon at rev fb1b6b6 speaks it
 //
+// zmx 1.x keeps the messages and the leadership rules below but lays the header out differently;
+// see [Protocol] for which daemon reads which, and [frame] for the two layouts.
+//
 // A frame is an EIGHT-byte header followed by the payload: the tag (u8), the payload length as a
 // little-endian u32, and three bytes of padding sent as zero. Eight and not five because zmx declares
 // the header as a packed struct, which Zig sizes as its u40 backing integer - see [frame], and the
@@ -64,6 +67,28 @@ const (
 // ClaimInput is the one byte sequence this package ever puts on a pty. See the package comment.
 const ClaimInput = "\x1b[200~\x1b[201~"
 
+// Protocol is the wire format a daemon reads. Which one a daemon speaks is fixed when it starts and
+// does not change: agterm 0.45.0 ships zmx 1.0.1, and every daemon started before agterm was updated
+// keeps running the old zmx until its pane is closed. agterm reports those as `outdated`.
+//
+// **The two are not compatible, and neither says so.** zmx 1.0.1 froze its IPC header as an extern
+// struct - tag (u8), protocol_version (u8, = 1), two reserved bytes, then the length (u32) - and a
+// 1.0.1 daemon that reads any other version byte clears its whole receive buffer without a word. A
+// hold that framed for the old daemon was therefore dropped in full by every new one: input from the
+// phone vanished while the bridge reported it typed. In the other direction a new header read by an
+// old daemon is a length in the tens of megabytes. So the format is always chosen from what agterm
+// reports for the daemon, never guessed.
+type Protocol uint8
+
+const (
+	// ProtocolLegacy is zmx before 1.0 (rev fb1b6b6): a packed u8 tag and u32 length, padded to 8.
+	// The zero value, so a record saved before the protocol was recorded reads as the format the
+	// bridge used when it wrote that record.
+	ProtocolLegacy Protocol = 0
+	// ProtocolV1 is zmx 1.x: tag, version 1, two zero bytes, u32 length.
+	ProtocolV1 Protocol = 1
+)
+
 // Size is a terminal size in cells. Pixel sizes are always sent as zero, as zmx's own attach does
 // when the terminal reports none.
 type Size struct{ Rows, Cols int }
@@ -88,7 +113,8 @@ const drainTimeout = 2 * time.Second
 
 // Hold is a live connection holding one daemon's pty at a size.
 type Hold struct {
-	conn net.Conn
+	conn  net.Conn
+	proto Protocol
 	// wmu serialises writes: the caller's and the reader goroutine's, which answers the daemon's
 	// size question by itself. Two frames interleaved on the wire would be one corrupt frame.
 	wmu sync.Mutex
@@ -106,7 +132,7 @@ type Hold struct {
 // leadership at that size. The connection stays open: the daemon asks its leader for a size whenever
 // leadership changes hands, and the reader goroutine answers with the held size for as long as this
 // Hold lives.
-func Open(ctx context.Context, socketPath string, size Size) (*Hold, error) {
+func Open(ctx context.Context, socketPath string, proto Protocol, size Size) (*Hold, error) {
 	if err := size.valid(); err != nil {
 		return nil, err
 	}
@@ -115,13 +141,13 @@ func Open(ctx context.Context, socketPath string, size Size) (*Hold, error) {
 	if err != nil {
 		return nil, daemonErr(err)
 	}
-	h := &Hold{conn: conn, held: size, done: make(chan struct{})}
+	h := &Hold{conn: conn, proto: proto, held: size, done: make(chan struct{})}
 	go h.read()
 
 	// Init first, as every client does: it registers this connection as a terminal. When nobody
 	// leads, this alone makes us leader and applies the size; when agterm leads, it applies nothing
 	// and the Claim below does the work.
-	if err := h.write(sizeFrames(tagInit, size)); err != nil {
+	if err := h.write(sizeFrames(h.proto, tagInit, size)); err != nil {
 		_ = h.Close()
 		return nil, err
 	}
@@ -146,10 +172,10 @@ func (h *Hold) Claim(size Size) error {
 	h.mu.Unlock()
 	// The size is recorded BEFORE the claim goes out: the daemon's "tell me your size" can arrive
 	// the instant it reads the Input, and the reader must answer with this size and not the last.
-	if err := h.write(frame(tagInput, []byte(ClaimInput))); err != nil {
+	if err := h.write(frame(h.proto, tagInput, []byte(ClaimInput))); err != nil {
 		return err
 	}
-	return h.write(sizeFrames(tagResize, size))
+	return h.write(sizeFrames(h.proto, tagResize, size))
 }
 
 // Type puts input on the pty through this connection.
@@ -175,12 +201,12 @@ func (h *Hold) Type(input []byte) error {
 		return nil
 	}
 	if !ClaimsLeadership(input) {
-		if err := h.write(frame(tagInput, []byte(ClaimInput))); err != nil {
+		if err := h.write(frame(h.proto, tagInput, []byte(ClaimInput))); err != nil {
 			return err
 		}
 		time.Sleep(ClaimSettle)
 	}
-	return h.write(frame(tagInput, input))
+	return h.write(frame(h.proto, tagInput, input))
 }
 
 // ClaimSettle is the pause between the claim input and the input it clears the way for.
@@ -269,7 +295,7 @@ func (h *Hold) Release(original Size) error {
 	h.mu.Lock()
 	h.held = original
 	h.mu.Unlock()
-	err := h.write(append(sizeFrames(tagResize, original), frame(tagDetach, nil)...))
+	err := h.write(append(sizeFrames(h.proto, tagResize, original), frame(h.proto, tagDetach, nil)...))
 	// The daemon closes a detached client. Waiting for that, briefly, is what makes "released" mean
 	// the daemon has read the frames rather than that they left this process.
 	select {
@@ -304,7 +330,7 @@ func (h *Hold) Close() error {
 // exactly the state a dead hold leaves behind: the daemon cleared the leader when our socket went,
 // and agterm's client does not take it back until the owner types. So the size is applied when it
 // should be and ignored when agterm has already moved on, with nothing to decide here.
-func Restore(ctx context.Context, socketPath string, original Size) error {
+func Restore(ctx context.Context, socketPath string, proto Protocol, original Size) error {
 	if err := original.valid(); err != nil {
 		return err
 	}
@@ -316,10 +342,10 @@ func Restore(ctx context.Context, socketPath string, original Size) error {
 	defer conn.Close()
 
 	_ = conn.SetWriteDeadline(time.Now().Add(writeTimeout))
-	if _, err := conn.Write(sizeFrames(tagInit, original)); err != nil {
+	if _, err := conn.Write(sizeFrames(proto, tagInit, original)); err != nil {
 		return daemonErr(err)
 	}
-	if _, err := conn.Write(frame(tagDetach, nil)); err != nil {
+	if _, err := conn.Write(frame(proto, tagDetach, nil)); err != nil {
 		return daemonErr(err)
 	}
 	// Drain until the daemon closes us, so the frames are known to have been read. A daemon that
@@ -358,7 +384,7 @@ func (h *Hold) read() {
 			h.readErr = daemonErr(err)
 			return
 		}
-		tag, n := header[0], int64(binary.LittleEndian.Uint32(header[1:5]))
+		tag, n := header[0], int64(payloadLen(h.proto, header))
 		if n > 0 {
 			if _, err := io.CopyN(io.Discard, h.conn, n); err != nil {
 				h.readErr = daemonErr(err)
@@ -369,7 +395,7 @@ func (h *Hold) read() {
 		if tag == tagResize {
 			// "Tell me your size": the daemon just made us leader. The answer is what was claimed,
 			// which is the whole reason the size is remembered.
-			if err := h.write(sizeFrames(tagResize, h.Held())); err != nil {
+			if err := h.write(sizeFrames(h.proto, tagResize, h.Held())); err != nil {
 				h.readErr = daemonErr(err)
 				return
 			}
@@ -408,25 +434,46 @@ func daemonErr(err error) error {
 
 // frame is one message: an 8-byte header, then the payload.
 //
-// **The header is 8 bytes, not the 5 its two fields add up to.** zmx declares it as a packed struct
-// of a u8 tag and a u32 length, and Zig sizes a packed struct as its backing integer - a u40 - whose
-// ABI size is 8. The daemon reads exactly @sizeOf(Header) bytes per frame, so a 5-byte header shifts
-// every byte after it: the first real daemon this ran against read a payload byte as tag 5, Kill,
-// and shut itself down. The three trailing bytes are padding and are sent as zero.
-func frame(tag byte, payload []byte) []byte {
+// **The header is 8 bytes in both protocols, laid out differently.** Before zmx 1.0 it is a packed
+// struct of a u8 tag and a u32 length, which Zig sizes as its u40 backing integer - 8 bytes, the
+// length at offset 1 and three zero bytes of padding. A 5-byte header shifts every byte after it:
+// the first real daemon this ran against read a payload byte as tag 5, Kill, and shut itself down.
+// From 1.0 it is an extern struct: tag, protocol version, two reserved bytes, the length at offset 4.
+func frame(proto Protocol, tag byte, payload []byte) []byte {
 	b := make([]byte, headerLen, headerLen+len(payload))
 	b[0] = tag
-	binary.LittleEndian.PutUint32(b[1:5], uint32(len(payload)))
+	if proto == ProtocolV1 {
+		b[1] = v1Version
+		binary.LittleEndian.PutUint32(b[4:8], uint32(len(payload)))
+	} else {
+		binary.LittleEndian.PutUint32(b[1:5], uint32(len(payload)))
+	}
 	return append(b, payload...)
 }
 
-// headerLen is @sizeOf(ipc.Header) in the daemon: see frame.
+// payloadLen reads the length out of a header in the given protocol.
+func payloadLen(proto Protocol, header []byte) uint32 {
+	if proto == ProtocolV1 {
+		return binary.LittleEndian.Uint32(header[4:8])
+	}
+	return binary.LittleEndian.Uint32(header[1:5])
+}
+
+// headerLen is @sizeOf(ipc.Header) in the daemon, in both protocols: see frame.
 const headerLen = 8
 
-// sizeFrames is a size message in both encodings, 8-byte then 4-byte, back to back.
-func sizeFrames(tag byte, s Size) []byte {
+// v1Version is ipc.PROTOCOL_VERSION in zmx 1.x.
+const v1Version = 1
+
+// sizeFrames is a size message. The old daemon is sent both encodings, 8-byte then 4-byte, as its
+// own attach does, because it drops the length it does not expect; zmx 1.x takes only the 8-byte
+// struct, so it is sent that alone.
+func sizeFrames(proto Protocol, tag byte, s Size) []byte {
 	p := make([]byte, 8)
 	binary.LittleEndian.PutUint16(p[0:2], uint16(s.Rows))
 	binary.LittleEndian.PutUint16(p[2:4], uint16(s.Cols))
-	return append(frame(tag, p), frame(tag, p[:4])...)
+	if proto == ProtocolV1 {
+		return frame(proto, tag, p)
+	}
+	return append(frame(proto, tag, p), frame(proto, tag, p[:4])...)
 }

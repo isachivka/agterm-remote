@@ -56,6 +56,10 @@ type tallFixture struct {
 	daemonName                  string
 }
 
+// outdated is what agterm says of the daemon: a pre-1.0 zmx (the fixture's default daemon) is
+// outdated next to the zmx 1.x agterm ships.
+func (f *tallFixture) outdated() bool { return f.daemon.Proto == 0 }
+
 // tallFit builds the fixture. `live` says whether the pane has a running daemon behind it.
 func tallFit(t *testing.T, live bool) *tallFixture {
 	t.Helper()
@@ -70,7 +74,7 @@ func tallFit(t *testing.T, live bool) *tallFixture {
 		if live {
 			entries = append(entries, map[string]any{
 				"sessionID": sessionA, "pane": "left", "daemon": daemonName,
-				"observation": "running", "leaderPID": shellPID,
+				"observation": "running", "leaderPID": shellPID, "outdated": f.outdated(),
 			})
 		}
 		switch req.Cmd {
@@ -954,8 +958,8 @@ func TestAClaimTheDaemonDropsPartwayIsParkedNotForgotten(t *testing.T) {
 	// zmxhold.Open's three writes land before the daemon can hang up, so the failure it models - a
 	// write that fails because the daemon has gone - is made deterministic here: wait for the
 	// hang-up the daemon promised and answer as a failed write would.
-	f.h.openHold = func(ctx context.Context, socketPath string, size zmxhold.Size) (*zmxhold.Hold, error) {
-		h, err := zmxhold.Open(ctx, socketPath, size)
+	f.h.openHold = func(ctx context.Context, socketPath string, proto zmxhold.Protocol, size zmxhold.Size) (*zmxhold.Hold, error) {
+		h, err := zmxhold.Open(ctx, socketPath, proto, size)
 		if err != nil {
 			return nil, err
 		}
@@ -1296,5 +1300,35 @@ func TestTypingWithADeadHoldGoesThroughAgtermWithThePrefix(t *testing.T) {
 	}
 	if len(typed) != 3 || typed[2] != "\r" {
 		t.Fatalf("after Enter agterm was asked to type %q", typed)
+	}
+}
+
+// A pane opened after agterm shipped zmx 1.0.1 runs a daemon that reads the 1.x header, and
+// agterm does not call it outdated. The hold must frame for it: framed the old way, the daemon threw
+// every byte away and "cd pets" from the phone never reached the shell, while the bridge answered
+// ok. Found live on 2026-12-08.
+func TestTypingIntoAHeldPaneOnAZmx1DaemonReachesIt(t *testing.T) {
+	f := tallFit(t, true)
+	f.daemon.Proto = 1 // before anything connects: the pane is on the current zmx
+	f.press(t, tallRows)
+	f.daemon.AwaitFrames(t, 3) // Init, claim, Resize - one size frame each on 1.x
+
+	resp := f.h.Handle(context.Background(), Request{Verb: VerbType, Session: sessionA, Pane: "left", Text: "cd pets"})
+	if !resp.OK {
+		t.Fatalf("type: %s", resp.Error)
+	}
+	resp = f.h.Handle(context.Background(), Request{Verb: VerbType, Session: sessionA, Pane: "left", Key: "enter"})
+	if !resp.OK {
+		t.Fatalf("enter: %s", resp.Error)
+	}
+	frames := f.daemon.AwaitFrames(t, 5)
+	if frames[3].Tag != 0 || string(frames[3].Payload) != "cd pets" || frames[4].Tag != 0 || string(frames[4].Payload) != "\r" {
+		t.Fatalf("frames %+v", frames)
+	}
+	if f.daemon.Rejected() != 0 {
+		t.Fatal("the daemon could not frame what the hold sent")
+	}
+	if rec := f.h.store.Active; rec == nil || rec.ZmxProtocol != 1 {
+		t.Fatalf("the height record does not say the daemon speaks 1.x: %+v", rec)
 	}
 }

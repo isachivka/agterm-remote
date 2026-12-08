@@ -176,6 +176,9 @@ type Fit struct {
 	// the only way to put the pty back is to dial the daemon again.
 	Daemon     string `json:"daemon,omitempty"`
 	SocketPath string `json:"socket_path,omitempty"`
+	// ZmxProtocol is the wire format that daemon reads (zmxhold.Protocol). Zero, the old format,
+	// for a record written before it was kept - which is the format that record was written with.
+	ZmxProtocol uint8 `json:"zmx_protocol,omitempty"`
 	// OriginalRows and OriginalCols are the pty's size before the hold - read off the pty itself,
 	// once, before the first claim - and they are what Release and Restore put back. Kept across
 	// re-claims: a pty read while it is held reports the held size, and recording that as the
@@ -290,8 +293,10 @@ type Restore struct {
 type HeightRestore struct {
 	Daemon     string `json:"daemon"`
 	SocketPath string `json:"socket_path"`
-	Rows       int    `json:"rows"`
-	Cols       int    `json:"cols"`
+	// ZmxProtocol: as on Fit.
+	ZmxProtocol uint8 `json:"zmx_protocol,omitempty"`
+	Rows        int   `json:"rows"`
+	Cols        int   `json:"cols"`
 }
 
 // Store is the on-disk cache. It lives beside the bridge's config, which is gitignored.

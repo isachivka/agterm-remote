@@ -92,6 +92,7 @@ type heightHold struct {
 	hold       *zmxhold.Hold
 	daemon     string
 	socketPath string
+	proto      zmxhold.Protocol
 	// original is the pty's size before the first claim. It is the size Release puts back and it
 	// is never re-read while the hold is live: a pty read under a hold reports the hold.
 	original zmxhold.Size
@@ -311,7 +312,7 @@ func (h *Handler) holdHeight(ctx context.Context, req Request, columns int, prev
 		}
 	}
 
-	hold, err := h.openHold(ctx, socketPath, size)
+	hold, err := h.openHold(ctx, socketPath, zmxhold.Protocol(entry.ZmxProtocol()), size)
 	if err != nil {
 		log.Printf("height: the daemon would not take the hold (%v); width only", err)
 		// **Not proof that the pty never moved.** Open is Init, then the claim, then the size, as
@@ -322,12 +323,13 @@ func (h *Handler) holdHeight(ctx context.Context, req Request, columns int, prev
 		// that never moved is harmless, since Restore's Init applies only when nobody leads and
 		// states the size the pty already has.
 		h.park(&resize.HeightRestore{Daemon: entry.Daemon, SocketPath: socketPath,
-			Rows: original.Rows, Cols: columns}, "the daemon would not take the hold")
+			ZmxProtocol: entry.ZmxProtocol(), Rows: original.Rows, Cols: columns}, "the daemon would not take the hold")
 		clearHeight(h.store.Active)
 		h.saveStore()
 		return 0
 	}
-	h.height.held = &heightHold{hold: hold, daemon: entry.Daemon, socketPath: socketPath, original: original}
+	h.height.held = &heightHold{hold: hold, daemon: entry.Daemon, socketPath: socketPath,
+		proto: zmxhold.Protocol(entry.ZmxProtocol()), original: original}
 	// Just claimed, so the first check is due one interval from now, not on the next poll.
 	h.height.checkAfter = h.now().Add(holdCheckEvery)
 	h.height.claims.Add(1)
@@ -382,7 +384,7 @@ func (h *Handler) retryPendingHeights(ctx context.Context) bool {
 	}
 	var still []resize.HeightRestore
 	for _, p := range h.store.PendingHeights {
-		if err := zmxhold.Restore(ctx, p.SocketPath, zmxhold.Size{Rows: p.Rows, Cols: p.Cols}); err != nil {
+		if err := zmxhold.Restore(ctx, p.SocketPath, zmxhold.Protocol(p.ZmxProtocol), zmxhold.Size{Rows: p.Rows, Cols: p.Cols}); err != nil {
 			log.Printf("height: a pty of %d by %d is still waiting to be put back (%v)", p.Rows, p.Cols, err)
 			still = append(still, p)
 			continue
@@ -405,7 +407,7 @@ func (h *Handler) recordHeight(req Request, entry agterm.ZmxEntry, socketPath st
 	if a.Pane == "" {
 		a.Pane = string(agterm.PaneLeft)
 	}
-	a.Daemon, a.SocketPath = entry.Daemon, socketPath
+	a.Daemon, a.SocketPath, a.ZmxProtocol = entry.Daemon, socketPath, entry.ZmxProtocol()
 	a.OriginalRows, a.OriginalCols = original.Rows, original.Cols
 }
 
@@ -415,7 +417,7 @@ func clearHeight(fit *resize.Fit) {
 		return
 	}
 	fit.Rows, fit.Session, fit.Pane = 0, "", ""
-	fit.Daemon, fit.SocketPath = "", ""
+	fit.Daemon, fit.SocketPath, fit.ZmxProtocol = "", "", 0
 	fit.OriginalRows, fit.OriginalCols = 0, 0
 }
 
@@ -489,7 +491,7 @@ func (h *Handler) keepHeight(ctx context.Context, session, pane string, inv *agt
 	if h.height.held.hold.Err() != nil {
 		// The daemon dropped the connection - it restarted, or agterm detached everything. A
 		// Claim on a dead socket cannot help; a fresh connection with the same original can.
-		fresh, err := h.openHold(ctx, h.height.held.socketPath, want)
+		fresh, err := h.openHold(ctx, h.height.held.socketPath, h.height.held.proto, want)
 		if err != nil {
 			log.Printf("height: the pty is %d by %d, the hold's connection is gone and a new one "+
 				"could not be opened (%v)", read.Rows, read.Cols, err)
@@ -586,7 +588,8 @@ func (h *Handler) letGoLocked(ctx context.Context, fit *resize.Fit, columns int)
 	if held := h.height.held; held != nil {
 		h.height.held = nil
 		to := putBackSize(held.original, columns)
-		owed := &resize.HeightRestore{Daemon: held.daemon, SocketPath: held.socketPath, Rows: to.Rows, Cols: to.Cols}
+		owed := &resize.HeightRestore{Daemon: held.daemon, SocketPath: held.socketPath,
+			ZmxProtocol: uint8(held.proto), Rows: to.Rows, Cols: to.Cols}
 		if err := held.hold.Release(to); err == nil {
 			log.Printf("height: released the pty to %d by %d", to.Rows, to.Cols)
 			clearHeight(fit)
@@ -595,7 +598,7 @@ func (h *Handler) letGoLocked(ctx context.Context, fit *resize.Fit, columns int)
 			log.Printf("height: releasing the pty to %d by %d failed (%v); dialling the daemon afresh",
 				to.Rows, to.Cols, err)
 		}
-		if err := zmxhold.Restore(ctx, held.socketPath, to); err != nil {
+		if err := zmxhold.Restore(ctx, held.socketPath, held.proto, to); err != nil {
 			log.Printf("height: the pty could not be put back to %d by %d (%v)", to.Rows, to.Cols, err)
 			return false, owed
 		}
@@ -607,8 +610,9 @@ func (h *Handler) letGoLocked(ctx context.Context, fit *resize.Fit, columns int)
 		return true, nil
 	}
 	to := putBackSize(zmxhold.Size{Rows: fit.OriginalRows, Cols: fit.OriginalCols}, columns)
-	owed := &resize.HeightRestore{Daemon: fit.Daemon, SocketPath: fit.SocketPath, Rows: to.Rows, Cols: to.Cols}
-	if err := zmxhold.Restore(ctx, fit.SocketPath, to); err != nil {
+	owed := &resize.HeightRestore{Daemon: fit.Daemon, SocketPath: fit.SocketPath,
+		ZmxProtocol: fit.ZmxProtocol, Rows: to.Rows, Cols: to.Cols}
+	if err := zmxhold.Restore(ctx, fit.SocketPath, zmxhold.Protocol(fit.ZmxProtocol), to); err != nil {
 		log.Printf("height: the pty could not be put back to %d by %d (%v)", to.Rows, to.Cols, err)
 		return false, owed
 	}

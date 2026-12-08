@@ -49,7 +49,7 @@ func expectFrames(t *testing.T, got []zmxholdtest.Frame, want ...[]byte) {
 
 func TestOpenIntroducesItselfThenClaimsInThatOrder(t *testing.T) {
 	d := zmxholdtest.Start(t)
-	h, err := Open(context.Background(), d.Path, Size{Rows: tall, Cols: columns})
+	h, err := Open(context.Background(), d.Path, ProtocolLegacy, Size{Rows: tall, Cols: columns})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestOpenIntroducesItselfThenClaimsInThatOrder(t *testing.T) {
 
 func TestTheDaemonsSizeQuestionIsAnsweredWithTheHeldSize(t *testing.T) {
 	d := zmxholdtest.Start(t)
-	h, err := Open(context.Background(), d.Path, Size{Rows: tall, Cols: columns})
+	h, err := Open(context.Background(), d.Path, ProtocolLegacy, Size{Rows: tall, Cols: columns})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestTheDaemonsSizeQuestionIsAnsweredWithTheHeldSize(t *testing.T) {
 
 func TestClaimSendsThePasteThenTheNewSize(t *testing.T) {
 	d := zmxholdtest.Start(t)
-	h, err := Open(context.Background(), d.Path, Size{Rows: tall, Cols: columns})
+	h, err := Open(context.Background(), d.Path, ProtocolLegacy, Size{Rows: tall, Cols: columns})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestClaimSendsThePasteThenTheNewSize(t *testing.T) {
 
 func TestReleaseRestatesTheOriginalSizeThenDetaches(t *testing.T) {
 	d := zmxholdtest.Start(t)
-	h, err := Open(context.Background(), d.Path, Size{Rows: tall, Cols: columns})
+	h, err := Open(context.Background(), d.Path, ProtocolLegacy, Size{Rows: tall, Cols: columns})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestReleaseRestatesTheOriginalSizeThenDetaches(t *testing.T) {
 func TestRestoreIsAFreshInitThenDetachAndTypesNothing(t *testing.T) {
 	d := zmxholdtest.Start(t)
 
-	if err := Restore(context.Background(), d.Path, Size{Rows: origRows, Cols: origCols}); err != nil {
+	if err := Restore(context.Background(), d.Path, ProtocolLegacy, Size{Rows: origRows, Cols: origCols}); err != nil {
 		t.Fatal(err)
 	}
 	got := d.AwaitFrames(t, 3)
@@ -157,7 +157,7 @@ func TestRestoreIsAFreshInitThenDetachAndTypesNothing(t *testing.T) {
 
 func TestOutputIsDrainedAndTheQuestionAfterItStillAnswered(t *testing.T) {
 	d := zmxholdtest.Start(t)
-	h, err := Open(context.Background(), d.Path, Size{Rows: tall, Cols: columns})
+	h, err := Open(context.Background(), d.Path, ProtocolLegacy, Size{Rows: tall, Cols: columns})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,10 +177,10 @@ func TestOutputIsDrainedAndTheQuestionAfterItStillAnswered(t *testing.T) {
 func TestASizeTheWireCannotCarryIsRefused(t *testing.T) {
 	d := zmxholdtest.Start(t)
 	for _, s := range []Size{{0, 41}, {200, 0}, {70000, 41}, {-1, 41}} {
-		if _, err := Open(context.Background(), d.Path, s); err == nil {
+		if _, err := Open(context.Background(), d.Path, ProtocolLegacy, s); err == nil {
 			t.Errorf("%+v was accepted", s)
 		}
-		if err := Restore(context.Background(), d.Path, s); err == nil {
+		if err := Restore(context.Background(), d.Path, ProtocolLegacy, s); err == nil {
 			t.Errorf("Restore accepted %+v", s)
 		}
 	}
@@ -191,7 +191,7 @@ func TestASizeTheWireCannotCarryIsRefused(t *testing.T) {
 
 func TestADeadDaemonIsReportedByErr(t *testing.T) {
 	d := zmxholdtest.Start(t)
-	h, err := Open(context.Background(), d.Path, Size{Rows: tall, Cols: columns})
+	h, err := Open(context.Background(), d.Path, ProtocolLegacy, Size{Rows: tall, Cols: columns})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestADeadDaemonIsReportedByErr(t *testing.T) {
 	}
 	// The daemon hangs up - a Detach makes the fake do what the real one does, and a daemon that
 	// exited looks the same from here.
-	if err := h.write(frame(tagDetach, nil)); err != nil {
+	if err := h.write(frame(ProtocolLegacy, tagDetach, nil)); err != nil {
 		t.Fatal(err)
 	}
 	d.AwaitClosed(t, 0)
@@ -229,18 +229,18 @@ func TestTheClaimInputIsAnEmptyBracketedPaste(t *testing.T) {
 func TestErrorsNameNeitherTheSocketNorTheDaemon(t *testing.T) {
 	d := zmxholdtest.Start(t)
 	missing := d.Path + "-gone"
-	if _, err := Open(context.Background(), missing, Size{Rows: tall, Cols: columns}); err == nil {
+	if _, err := Open(context.Background(), missing, ProtocolLegacy, Size{Rows: tall, Cols: columns}); err == nil {
 		t.Fatal("opened a socket that is not there")
 	} else if strings.Contains(err.Error(), missing) || strings.Contains(err.Error(), "agterm-1") {
 		t.Fatalf("the error carries the socket: %v", err)
 	}
-	if err := Restore(context.Background(), missing, Size{Rows: tall, Cols: columns}); err == nil {
+	if err := Restore(context.Background(), missing, ProtocolLegacy, Size{Rows: tall, Cols: columns}); err == nil {
 		t.Fatal("restored through a socket that is not there")
 	} else if strings.Contains(err.Error(), missing) {
 		t.Fatalf("the error carries the socket: %v", err)
 	}
 
-	h, err := Open(context.Background(), d.Path, Size{Rows: tall, Cols: columns})
+	h, err := Open(context.Background(), d.Path, ProtocolLegacy, Size{Rows: tall, Cols: columns})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestErrorsNameNeitherTheSocketNorTheDaemon(t *testing.T) {
 func TestAQuestionOwedAtReleaseNeverRestatesTheTallSize(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		d := zmxholdtest.Start(t)
-		h, err := Open(context.Background(), d.Path, Size{Rows: tall, Cols: columns})
+		h, err := Open(context.Background(), d.Path, ProtocolLegacy, Size{Rows: tall, Cols: columns})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -326,7 +326,7 @@ func TestClaimsLeadershipMirrorsTheDaemonsClassifier(t *testing.T) {
 // otherwise.
 func TestTypeSendsTheClaimInputSeparatelyAndOnlyWhenNeeded(t *testing.T) {
 	d := zmxholdtest.Start(t)
-	h, err := Open(context.Background(), d.Path, Size{Rows: tall, Cols: columns})
+	h, err := Open(context.Background(), d.Path, ProtocolLegacy, Size{Rows: tall, Cols: columns})
 	if err != nil {
 		t.Fatal(err)
 	}

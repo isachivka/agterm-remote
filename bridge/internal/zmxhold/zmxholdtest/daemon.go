@@ -30,6 +30,11 @@ type Daemon struct {
 	// Path is the socket: a temp directory plus a daemon-style name, kept short because macOS caps
 	// a socket path at 104 bytes and a test's own temp directory can run past that.
 	Path string
+	// Proto is the wire format this daemon reads: 0 is zmx before 1.0, 1 is zmx 1.x. A 1.x daemon
+	// that reads a header with any other version byte throws the connection's buffered bytes away,
+	// as the real one does; Rejected counts those.
+	Proto    byte
+	rejected int
 
 	mu     sync.Mutex
 	frames []Frame
@@ -44,12 +49,20 @@ type Daemon struct {
 // Start binds a socket and serves until the test ends.
 func Start(t *testing.T) *Daemon {
 	t.Helper()
+	return StartProto(t, 0)
+}
+
+// StartProto is Start for a daemon of the given wire format.
+func StartProto(t *testing.T, proto byte) *Daemon {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "zmxd")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	return StartAt(t, filepath.Join(dir, "agterm-1"))
+	d := StartAt(t, filepath.Join(dir, "agterm-1"))
+	d.Proto = proto
+	return d
 }
 
 // StartAt serves at a path of the test's choosing - the path an earlier daemon had, for a daemon
@@ -93,7 +106,22 @@ func (d *Daemon) read(i int, conn net.Conn) {
 		if _, err := io.ReadFull(conn, header); err != nil {
 			return
 		}
+		d.mu.Lock()
+		proto := d.Proto
+		d.mu.Unlock()
 		n := binary.LittleEndian.Uint32(header[1:5])
+		if proto == 1 {
+			if header[1] != 1 {
+				// zmx 1.x: a framing error clears the buffer and waits for more. The bytes after
+				// the header are lost with it, so this connection never frames again.
+				d.mu.Lock()
+				d.rejected++
+				d.mu.Unlock()
+				_, _ = io.Copy(io.Discard, conn)
+				return
+			}
+			n = binary.LittleEndian.Uint32(header[4:8])
+		}
 		payload := make([]byte, n)
 		if _, err := io.ReadFull(conn, payload); err != nil {
 			return
@@ -145,7 +173,12 @@ func (d *Daemon) Send(t *testing.T, i int, tag byte, payload []byte) {
 	d.mu.Unlock()
 	b := make([]byte, 8, 8+len(payload))
 	b[0] = tag
-	binary.LittleEndian.PutUint32(b[1:5], uint32(len(payload)))
+	if d.Proto == 1 {
+		b[1] = 1
+		binary.LittleEndian.PutUint32(b[4:8], uint32(len(payload)))
+	} else {
+		binary.LittleEndian.PutUint32(b[1:5], uint32(len(payload)))
+	}
 	if _, err := conn.Write(append(b, payload...)); err != nil {
 		t.Fatalf("send to connection %d: %v", i, err)
 	}
@@ -195,4 +228,11 @@ func (d *Daemon) Connections() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return len(d.conns)
+}
+
+// Rejected is how many connections sent a header this daemon could not frame.
+func (d *Daemon) Rejected() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.rejected
 }
