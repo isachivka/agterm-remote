@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/isachivka/agterm-remote/compare/v0.11.0...v0.11.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **bridge:** spaces written as cursor-forward reach the phone ([#132](https://github.com/isachivka/agterm-remote/issues/132)) ([7cfbe84](https://github.com/isachivka/agterm-remote/commit/7cfbe840234211fee3f5e82342cdf98fff0d3560))
+
 ## [0.11.0](https://github.com/isachivka/agterm-remote/compare/v0.10.1...v0.11.0) (2026-12-06)
 
 
