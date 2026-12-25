@@ -1,0 +1,332 @@
+package dev.isachivka.agtermremote.agterm
+
+import android.app.*
+import android.content.Context
+import android.content.Intent
+import android.media.*
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.*
+import android.view.KeyEvent
+import dev.isachivka.agtermremote.MainActivity
+import dev.isachivka.agtermremote.ui.AppIcons
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal data class HeadsetState(
+    val active: Boolean = false,
+    val title: String = "",
+    val status: String = "",
+    val presses: Int = 0,
+    val error: String? = null,
+)
+
+internal fun headsetAttributes(): AudioAttributes = AudioAttributes.Builder()
+    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+
+/** A user-armed session. No boot receiver, implicit restart or background microphone startup. */
+internal open class HeadsetService : Service() {
+    companion object {
+        private const val CHANNEL = "headset"
+        private const val NOTIFICATION = 350
+        private const val STOP = "stop"
+        private val current = MutableStateFlow(HeadsetState())
+        val state = current.asStateFlow()
+
+        fun start(context: Context, target: VoiceTarget, ack: String) {
+            if (current.value.active) return
+            val intent = Intent(context, HeadsetService::class.java)
+                .putExtra("session", target.id).putExtra("peer", target.peer)
+                .putExtra("title", target.title).putExtra("ack", ack)
+            try {
+                context.startForegroundService(intent)
+            } catch (_: Exception) {
+                current.value = HeadsetState(error = "Open Voice and allow microphone access")
+            }
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, HeadsetService::class.java))
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val audio by lazy { getSystemService(AudioManager::class.java)!! }
+    private val notices by lazy { getSystemService(NotificationManager::class.java)!! }
+    private val wake by lazy {
+        getSystemService(PowerManager::class.java)!!.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK, "AgtermRemote:Voice"
+        ).apply { setReferenceCounted(false) }
+    }
+    private val io = Mutex()
+    private val link = VoiceLink { openLink() }
+    private lateinit var media: MediaSession
+    private lateinit var destination: VoiceTarget
+    private lateinit var output: AudioDeviceInfo
+    private lateinit var input: AudioDeviceInfo
+    private var armed = false
+    private var sending = false
+    private var lastPress = -1000L
+    private var held: AtomicBoolean? = null
+    private var playback: Job? = null
+    private var ack = ""
+    private var stopped = false
+    private var routeRequested = false
+
+    protected open fun openLink(): BridgeConnection? = connect(this)
+    protected open fun accepts(type: Int) =
+        type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLE_HEADSET
+
+    private val routeChanged = AudioManager.OnCommunicationDeviceChangedListener { device ->
+        if (armed && device?.id != output.id) finish("Headset disconnected")
+    }
+
+    private val buttons = object : MediaSession.Callback() {
+        override fun onMediaButtonEvent(intent: Intent): Boolean {
+            val key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) ?: return false
+            when (key.keyCode) {
+                KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) toggle()
+                    return true
+                }
+            }
+            return super.onMediaButtonEvent(intent)
+        }
+        override fun onPlay() = toggle()
+        override fun onPause() = toggle()
+        override fun onStop() = finish()
+    }
+
+    private fun notification(text: String): Notification {
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val stop = PendingIntent.getService(this, 1, Intent(this, javaClass).setAction(STOP), flags)
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(AppIcons.HeadsetVoice)
+            .setContentTitle("Agterm Remote · Headset")
+            .setContentText(text).setContentIntent(open)
+            .setOngoing(true).setOnlyAlertOnce(true)
+            .setStyle(Notification.MediaStyle().setMediaSession(media.sessionToken))
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .build()
+    }
+
+    private fun report(text: String, playing: Boolean = false) {
+        if (stopped) return
+        current.value = current.value.copy(status = text)
+        media.setPlaybackState(PlaybackState.Builder()
+            .setActions(PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or
+                PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_STOP)
+            .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (playing) 1f else 0f).build())
+        startForeground(NOTIFICATION, notification(text))
+    }
+
+    override fun onBind(intent: Intent?) = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null || intent.action == STOP) {
+            finish()
+            return START_NOT_STICKY
+        }
+        if (::media.isInitialized) return START_NOT_STICKY
+        destination = VoiceTarget(intent.getStringExtra("session").orEmpty(),
+            intent.getStringExtra("peer").orEmpty(), "", intent.getStringExtra("title").orEmpty())
+        ack = intent.getStringExtra("ack").orEmpty()
+        current.value = HeadsetState(true, destination.title, "Connecting headset…")
+        notices.createNotificationChannel(NotificationChannel(CHANNEL, "Headset mode", NotificationManager.IMPORTANCE_LOW))
+        media = MediaSession(this, "AgtermVoice").apply {
+            setCallback(buttons)
+            setMediaButtonBroadcastReceiver(null)
+        }
+        try {
+            startForeground(NOTIFICATION, notification("Connecting headset…"))
+            scope.launch {
+                try {
+                    if (!startRoute()) {
+                        finish("Connect one Bluetooth headset with call audio enabled")
+                        return@launch
+                    }
+                    val targets = withContext(Dispatchers.IO) { link.voiceTargets() }
+                    if (targets.none { it.peer == destination.peer && it.id == destination.id }) {
+                        finish("Session changed. Select it again")
+                        return@launch
+                    }
+                    media.isActive = true
+                    report("Connecting headset…", true)
+                    readyTone()
+                    check(audio.communicationDevice?.id == output.id)
+                    armed = true
+                    report("Ready · press once to record")
+                    listen()
+                } catch (e: CancellationException) {
+                    if (isActive) finish("Headset audio unavailable")
+                } catch (_: Exception) {
+                    finish("Check headset and Mac connection")
+                }
+            }
+        } catch (_: SecurityException) {
+            finish("Microphone access required")
+        }
+        return START_NOT_STICKY
+    }
+
+    private suspend fun startRoute(): Boolean {
+        val candidates = audio.availableCommunicationDevices.filter { accepts(it.type) }
+        output = candidates.firstOrNull { it.id == audio.communicationDevice?.id }
+            ?: candidates.singleOrNull() ?: return false
+        audio.addOnCommunicationDeviceChangedListener(mainExecutor, routeChanged)
+        routeRequested = audio.setCommunicationDevice(output)
+        check(routeRequested)
+        withTimeout(8000) {
+            while (audio.communicationDevice?.id != output.id) delay(80)
+            while (!::input.isInitialized) {
+                val sources = audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
+                    .filter { accepts(it.type) }
+                val source = sources.singleOrNull() ?: sources.firstOrNull {
+                    it.address.isNotEmpty() && it.address == output.address
+                }
+                if (source != null) input = source else delay(80)
+            }
+        }
+        return true
+    }
+
+    // A real, finite ready cue makes the playback session eligible for headset controls.
+    private suspend fun readyTone() {
+        val pcm = ShortArray(4000) { i ->
+            val envelope = minOf(i, 3999 - i, 200) / 200.0
+            (4200 * envelope * kotlin.math.sin(2 * Math.PI * 660 * i / 16000)).toInt().toShort()
+        }
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(16000)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setBufferSizeInBytes(pcm.size * 2).setTransferMode(AudioTrack.MODE_STATIC).build()
+        try {
+            check(track.setPreferredDevice(output))
+            check(track.write(pcm, 0, pcm.size) == pcm.size)
+            track.play()
+            delay(350)
+        } finally {
+            track.release()
+        }
+    }
+
+    private fun cue(tone: Int) {
+        scope.launch {
+            val generator = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 50) }.getOrNull()
+                ?: return@launch
+            try {
+                generator.startTone(tone, 140)
+                delay(200)
+            } finally {
+                generator.release()
+            }
+        }
+    }
+
+    private fun toggle() {
+        val now = SystemClock.elapsedRealtime()
+        if (!armed || stopped || sending || now - lastPress < 300) return
+        lastPress = now
+        current.value = current.value.copy(presses = current.value.presses + 1)
+        held?.let {
+            it.set(false)
+            return
+        }
+        val gate = AtomicBoolean(true)
+        held = gate
+        wake.acquire(10 * 60_000L)
+        val speaking = playback
+        speaking?.cancel()
+        scope.launch {
+            try {
+                speaking?.join()
+                report("Starting microphone…")
+                val data = capture(gate, input) {
+                    scope.launch {
+                        report("Recording · press again to send")
+                        cue(ToneGenerator.TONE_PROP_BEEP)
+                    }
+                }
+                held = null
+                if (gate.get() || data.size < 8000) {
+                    report("Recording discarded · press to retry")
+                    cue(ToneGenerator.TONE_PROP_NACK)
+                    return@launch
+                }
+                sending = true
+                cue(ToneGenerator.TONE_PROP_BEEP2)
+                report("Sending…")
+                io.withLock { withContext(Dispatchers.IO) { link.sendVoice(destination, data) } }
+                report("Sent · waiting for reply")
+            } catch (e: BridgeRefused) {
+                report(e.reason)
+                cue(ToneGenerator.TONE_PROP_NACK)
+            } catch (e: CancellationException) {
+                if (isActive) finish("Headset microphone unavailable")
+            } catch (_: Exception) {
+                finish("Check headset and Mac connection")
+            } finally {
+                held = null
+                sending = false
+            }
+        }
+    }
+
+    private suspend fun listen() {
+        while (currentCoroutineContext().isActive) {
+            if (held == null && !sending) {
+                val clip = io.withLock { withContext(Dispatchers.IO) { link.pollVoice(ack) } }
+                if (clip != null && held == null && !sending) {
+                    val job = scope.launch {
+                        report("Speaking", true)
+                        try {
+                            play(this@HeadsetService, clip.wave, output)
+                            report("Ready · press once to record")
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            report("Could not play reply")
+                            cue(ToneGenerator.TONE_PROP_NACK)
+                        } finally {
+                            ack = clip.id
+                        }
+                    }
+                    playback = job
+                    job.join()
+                    playback = null
+                }
+            }
+            delay(600)
+        }
+    }
+
+    private fun finish(error: String? = null) {
+        if (stopped) return
+        stopped = true
+        armed = false
+        scope.cancel()
+        current.value = HeadsetState(error = error)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        finish()
+        if (::media.isInitialized) media.release()
+        if (::output.isInitialized) audio.removeOnCommunicationDeviceChangedListener(routeChanged)
+        if (routeRequested) audio.clearCommunicationDevice()
+        if (wake.isHeld) wake.release()
+        link.close()
+        super.onDestroy()
+    }
+}

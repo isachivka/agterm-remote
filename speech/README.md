@@ -1,6 +1,14 @@
 # Voice in Agterm Remote
 
-Open **Voice** in the Android session list. Pick a session, enable the microphone, then hold **Hold to talk** and release to send. Stay on this screen to listen. Backgrounding the app cancels capture. The screen stays awake while visible. The phone remembers its own selection. On the Mac, use **Voice → Session** and **Turn On Mac Mic** for independent local speech. Changing the phone's target never changes the Mac's selection.
+Open **Voice** in the Android session list. Pick a session, enable the microphone, then hold **Hold to talk** and release to send. Stay on this screen to listen. Backgrounding the app cancels a touchscreen recording. The screen stays awake while visible. The phone remembers its own selection. On the Mac, use **Voice → Session** and **Turn On Mac Mic** for independent local speech. Changing the phone's target never changes the Mac's selection.
+
+## Headset mode on Android
+
+Connect a Bluetooth headset with call audio enabled. Choose a session, allow microphone access and tap **Headset · screen off** while the app is open. Wait for the ready cue before locking the phone. Press Play/Pause once, wait for the beep, speak, and press again to send. Press during a spoken answer to interrupt it and start a new recording. Stop from the screen or media notification. A disconnected headset ends the mode. An unfinished recording is discarded on stop or after two minutes.
+
+Android routes the button to a media session. A call, music player or another active session can take it away. The press counter on the Headset panel shows which presses reached this app. Close the other player and restart headset mode to reacquire control. The app does not use accessibility services or a continuous silent track. Bluetooth routing and button mapping depend on the physical headset.
+
+For an emulator-only smoke test, use a disposable Android emulator with the debug and instrumentation APKs and microphone access for the debug app. Run HeadsetScreenOffTest with the instrumentation argument headsetLab=yes. This uses a debug-only synthetic peer, the emulator microphone and speaker, and Android media events. It never sends a request to a paired Mac.
 
 ## Data flow
 

@@ -223,7 +223,7 @@ fun AgtermHost(
  * Null rather than an exception for the unpaired case: it is not a failure, it is the state the app
  * starts in, and the remedy is a screen rather than a retry.
  */
-private fun connect(context: Context): BridgeConnection? {
+internal fun connect(context: Context): BridgeConnection? {
     val profile = PairedLaptop(context).read() ?: return null
     return BridgeConnection.open(profile, PhoneIdentity.keyManager())
 }
