@@ -4,6 +4,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <service android:name=".debug.EmulatorHeadset" android:exported="false"
+            android:foregroundServiceType="microphone|mediaPlayback" />
         <!--
           A bare window for instrumentation - see ComposeHostActivity.
 

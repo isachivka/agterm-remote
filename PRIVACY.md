@@ -23,6 +23,8 @@ it.
 
 Holding the talk button records audio in memory. On release the app sends the recording through the paired connection to the Mac. Its configured transcription tool processes a temporary WAV. The resulting text is sent to the selected agent through Mailbox and may be retained in session history. Spoken replies travel back as audio. The phone uses a temporary private playback file and deletes it after playback. The selected session ID is stored locally. The Mac microphone is a separate, optional input.
 
+**Headset mode** starts only when enabled from the Voice screen. A visible foreground service listens for media buttons while the screen is locked. The first press starts microphone capture and the next sends that recording. Stopping the service or losing the headset discards a recording in progress. The service keeps the phone awake temporarily after a press to receive replies. It does not restart itself after the process is killed.
+
 ## What is stored on the phone, and only on the phone
 
 - **A private key**, generated inside the phone's hardware-backed Android Keystore during pairing.
@@ -36,7 +38,10 @@ key, which is why an uninstall means pairing again.
 
 ## Permissions, and why each exists
 
-- **Microphone** — to capture speech on the Voice screen. Terminal features work without microphone access.
+- **Microphone** — to capture speech on the Voice screen or in user-enabled headset mode while locked. Terminal features work without microphone access.
+- **Foreground service for microphone and playback** — to keep headset controls and voice replies available with the screen off.
+- **Modify audio settings** — to select the headset for communication and release it when the mode stops.
+- **Wake lock** — to keep the CPU running for up to ten minutes after a press without turning on the screen.
 - **Camera** — to read the pairing QR code, and for nothing else. Frames are analysed in memory as
   they arrive and are never written to storage or transmitted. The permission is optional: the same
   code can be pasted as text instead, and the app works without ever being granted the camera.

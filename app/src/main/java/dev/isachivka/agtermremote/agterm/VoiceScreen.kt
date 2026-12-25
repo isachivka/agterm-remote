@@ -42,17 +42,29 @@ internal data class VoiceClip(val id: String, val wave: ByteArray)
 private data class Turn(val target: VoiceTarget, val bytes: ByteArray)
 
 @SuppressLint("MissingPermission") // Checked on resume and requested on the first press.
-private suspend fun capture(held: AtomicBoolean): ByteArray = withContext(Dispatchers.IO) {
+internal suspend fun capture(
+    held: AtomicBoolean,
+    input: android.media.AudioDeviceInfo? = null,
+    started: () -> Unit = {},
+): ByteArray = withContext(Dispatchers.IO) {
     val format = AudioFormat.ENCODING_PCM_16BIT
     val mono = AudioFormat.CHANNEL_IN_MONO
     val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, mono, format,
         maxOf(8192, AudioRecord.getMinBufferSize(16000, mono, format)))
     try {
+        if (input != null) check(mic.setPreferredDevice(input))
         mic.startRecording()
         check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+        if (input != null) {
+            withTimeout(2500) {
+                while (mic.routedDevice?.id != input.id) delay(25)
+            }
+        }
+        started()
         val out = ByteArrayOutputStream()
         val buf = ByteArray(1600)
         while (held.get() && isActive && out.size() < 120 * 32000) {
+            if (input != null) check(mic.routedDevice?.id == input.id)
             val n = mic.read(buf, 0, buf.size)
             check(n > 0)
             out.write(buf, 0, n)
@@ -63,15 +75,19 @@ private suspend fun capture(held: AtomicBoolean): ByteArray = withContext(Dispat
     }
 }
 
-private suspend fun play(context: Context, data: ByteArray) {
+internal suspend fun play(context: Context, data: ByteArray, device: android.media.AudioDeviceInfo? = null) {
     val file = File.createTempFile("voice", ".wav", context.cacheDir)
     val player = MediaPlayer()
     try {
+        if (device != null) {
+            player.setAudioAttributes(headsetAttributes())
+        }
         withContext(Dispatchers.IO) {
             file.writeBytes(data)
             player.setDataSource(file.absolutePath)
             player.prepare()
         }
+        if (device != null) check(player.setPreferredDevice(device))
         player.start()
         while (player.isPlaying) delay(80)
     } finally {
@@ -110,6 +126,12 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
     val target = rows.find { it.id == selected }
     val scope = rememberCoroutineScope()
     var recorder by remember { mutableStateOf<Job?>(null) }
+
+    val headset by HeadsetService.state.collectAsState()
+    if (headset.active) {
+        HeadsetPanel(headset) { HeadsetService.stop(context) }
+        return
+    }
 
     LaunchedEffect(lifecycle, refresh) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -207,6 +229,11 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
             }
             Text(target?.title ?: "Choose a session", Modifier.padding(top = 16.dp),
                 fontWeight = FontWeight.Bold, maxLines = 1)
+            headset.error?.let { Text(it, color = colors.error) }
+            OutlinedButton(enabled = idle && enabled, onClick = {
+                if (!granted) permission.launch(Manifest.permission.RECORD_AUDIO)
+                else if (target != null) HeadsetService.start(context, target, ack)
+            }) { Text(if (granted) "Headset · screen off" else "Enable microphone") }
             Text(if (recording) "Recording · release to send" else status,
                 Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
             val color = when {
@@ -253,6 +280,24 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
                     else -> colors.onSurfaceVariant
                 })
             }
+        }
+    }
+}
+
+@Composable
+private fun HeadsetPanel(state: HeadsetState, stop: () -> Unit) {
+    BackHandler(onBack = stop)
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.safeDrawingPadding().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically)) {
+            Icon(androidx.compose.ui.res.painterResource(dev.isachivka.agtermremote.ui.AppIcons.HeadsetVoice),
+                contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
+            Text("Headset", style = MaterialTheme.typography.headlineMedium)
+            Text(state.title, style = MaterialTheme.typography.titleMedium)
+            Text(state.status, color = MaterialTheme.colorScheme.primary)
+            Text("After the ready tone, lock your phone. Press once to record, speak after the beep, then press again to send.")
+            Text("Button presses · ${state.presses}", style = MaterialTheme.typography.labelMedium)
+            OutlinedButton(onClick = stop) { Text("Stop headset mode") }
         }
     }
 }

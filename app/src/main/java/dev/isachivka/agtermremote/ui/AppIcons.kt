@@ -37,6 +37,7 @@ import dev.isachivka.agtermremote.R
 object AppIcons {
 
     // Navigation and chrome. `Tune` is the way into Settings from the terminal's header.
+    @DrawableRes val HeadsetVoice = R.drawable.ic_headset_voice
     @DrawableRes val ArrowBack = R.drawable.ic_arrow_back
     @DrawableRes val ExpandMore = R.drawable.ic_expand_more
     @DrawableRes val Tune = R.drawable.ic_tune
@@ -129,6 +130,7 @@ object AppIcons {
      * silently did not draw seven of the icons a reviewer was looking for.
      */
     val all: List<Pair<String, Int>> = listOf(
+        "headset_voice" to HeadsetVoice,
         "arrow_back" to ArrowBack,
         "expand_more" to ExpandMore,
         "tune" to Tune,
