@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/isachivka/agterm-remote/compare/v0.11.2...v0.12.0) (2026-12-25)
+
+
+### Features
+
+* **voice:** add push-to-talk on Android and microphone controls on Mac ([#136](https://github.com/isachivka/agterm-remote/issues/136)) ([d381b1d](https://github.com/isachivka/agterm-remote/commit/d381b1d00d22fb5d068cbf29c56ba84b3d64e13a))
+
 ## [0.11.2](https://github.com/isachivka/agterm-remote/compare/v0.11.1...v0.11.2) (2026-12-08)
 
 
