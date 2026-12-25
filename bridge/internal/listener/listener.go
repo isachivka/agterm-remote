@@ -360,6 +360,9 @@ func (s *Server) accept(ctx context.Context, raw net.Conn) {
 	// once, and a second copy of it in another package is a sentence that goes stale silently.
 	switch tlsConn.ConnectionState().NegotiatedProtocol {
 	case enroll.ProtoAPI:
+		if certs := tlsConn.ConnectionState().PeerCertificates; len(certs) > 0 {
+			ctx = api.WithPhone(ctx, certs[0].Raw)
+		}
 		s.serve(ctx, tlsConn)
 	case enroll.ProtoEnroll:
 		if s.enrol != nil {
@@ -401,7 +404,9 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 
 		// One line per request, and never the screen text — a log carrying content would be a
 		// transcript of the owner's work and their code sitting in a file.
-		log.Printf("verb=%s session=%s ok=%t", safeVerb(req.Verb), safeVerb(req.Session), resp.OK)
+		if req.Verb != "voice-poll" || !resp.OK || resp.Clip != "" {
+			log.Printf("verb=%s session=%s ok=%t", safeVerb(req.Verb), safeVerb(req.Session), resp.OK)
+		}
 
 		if err := enc.Encode(resp); err != nil {
 			return

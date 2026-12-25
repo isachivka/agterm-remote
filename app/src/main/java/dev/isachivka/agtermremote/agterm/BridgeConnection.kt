@@ -543,6 +543,25 @@ class BridgeConnection private constructor(
      * — the far end spoke and what it said was not the protocol — which is a different fact from the
      * far end not speaking, and the copy says different things about them.
      */
+    internal fun voiceTargets(): List<VoiceTarget> {
+        val rows = exchange(JSONObject().put("verb", "voice-list")).optJSONArray("targets") ?: return emptyList()
+        return (0 until rows.length()).map { index ->
+            val r = rows.getJSONObject(index)
+            VoiceTarget(r.getString("id"), r.getString("peer"), r.getString("group"), r.getString("title"))
+        }
+    }
+
+    internal fun sendVoice(target: VoiceTarget, pcm: ByteArray) {
+        exchange(JSONObject().put("verb", "voice-send").put("session", target.id)
+            .put("peer", target.peer).put("content", android.util.Base64.encodeToString(pcm, android.util.Base64.NO_WRAP)))
+    }
+
+    internal fun pollVoice(ack: String): VoiceClip? {
+        val r = exchange(JSONObject().put("verb", "voice-poll").put("clip", ack))
+        if (!r.has("clip")) return null
+        return VoiceClip(r.getString("clip"), android.util.Base64.decode(r.optString("audio"), android.util.Base64.DEFAULT))
+    }
+
     private fun exchange(request: JSONObject): JSONObject {
         // **One request and its reply, never interleaved with another.** The poll, a keystroke and
         // the limits card can each be on the wire from a different coroutine; without this, two

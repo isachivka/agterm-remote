@@ -13,3 +13,9 @@ dist/
 
 # revmux review archive: every agent's verbatim stream, per round. The profile beside it IS tracked.
 .revmux/tasks/
+
+# Local speech builds
+__pycache__/
+speech/asr/.build/
+speech/asr/.swiftpm/
+speech/asr/Package.resolved

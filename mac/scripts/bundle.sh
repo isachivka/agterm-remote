@@ -117,7 +117,9 @@ fi
 # draws - so there is one drawing in this repository, and a change to the mark reaches the icon on
 # the next build instead of drifting until somebody notices a menu bar and a Finder icon that no
 # longer look like the same product.
-mkdir -p "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/Resources/speech/voice"
+cp ../speech/talk.py "$APP/Contents/Resources/speech/"
+cp ../speech/voice/*.py "$APP/Contents/Resources/speech/voice/"
 "$BUILD/AgtermRemoteIcon" "$BUILD/AgtermRemote.iconset"
 /usr/bin/iconutil -c icns "$BUILD/AgtermRemote.iconset" -o "$APP/Contents/Resources/AgtermRemote.icns"
 

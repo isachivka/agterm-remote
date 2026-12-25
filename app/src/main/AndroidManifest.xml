@@ -14,10 +14,11 @@
       asserts it against the platform rather than describing it here.
     -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!--
-      The first permission this application has ever asked a human for, and the only one it asks for
-      at all - INTERNET is granted at install with nothing to refuse.
+      Camera access is optional. The separate Voice screen asks for the microphone on first use.
 
       It is here because a live viewfinder reads frames in OUR process. The route it replaces needed
       no permission precisely because the capture happened inside the system camera app, and that

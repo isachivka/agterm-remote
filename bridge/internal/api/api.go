@@ -51,6 +51,8 @@ const squeezeKeep = 2
 
 // Request is what arrives from the phone.
 type Request struct {
+	Peer string `json:"peer,omitempty"`
+	Clip string `json:"clip,omitempty"`
 	Verb string `json:"verb"`
 	// Session is an agterm session id and must be a UUID — see validateSessionID.
 	Session string `json:"session,omitempty"`
@@ -168,8 +170,12 @@ type Request struct {
 // omitempty is right for `text`, `digest` and `path`, where absent and empty mean the same thing. It
 // is wrong for anything tri-state, and a pointer is how the third state is carried.
 type Response struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
+	Targets    []VoiceTarget `json:"targets,omitempty"`
+	Audio      string        `json:"audio,omitempty"`
+	AudioError bool          `json:"audioError,omitempty"`
+	Clip       string        `json:"clip,omitempty"`
+	OK         bool          `json:"ok"`
+	Error      string        `json:"error,omitempty"`
 	// Refusal says WHICH KIND of no this is, and exists because `ok:false` was one channel carrying
 	// two unrelated ones.
 	//
@@ -381,6 +387,7 @@ func status(s string) string {
 // Handler answers requests. It holds no per-caller state — the digest travels with the caller rather
 // than being remembered here, so nothing accumulates per connection and a reconnect costs nothing.
 type Handler struct {
+	speech voiceWorker
 	client *agterm.Client
 	// store and stateDir are the resize cache. Nil when the bridge was built without one, in which
 	// case the resize verb refuses rather than silently doing nothing.
@@ -596,6 +603,8 @@ func paneFor(req Request) (agterm.Pane, error) {
 
 func (h *Handler) dispatch(ctx context.Context, req Request) Response {
 	switch req.Verb {
+	case "voice-list", "voice-send", "voice-poll":
+		return h.speech.call(ctx, req)
 	case VerbSessions:
 		return h.sessions(ctx)
 	case VerbScreen:
