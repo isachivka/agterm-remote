@@ -23,6 +23,10 @@ The scanner has been run end to end against a real bridge on an emulator's virtu
 a nicety — [docs/pairing.md](docs/pairing.md) records what was proved, what was not, and exactly how
 to close it.
 
+## Voice
+
+Open **Voice** above the Android session list for push-to-talk and spoken replies. The paired Mac runs the speech adapters. Its menu also offers an independent local microphone and session selector. See [voice setup and architecture](speech/README.md) for prerequisites.
+
 ## agterm is a prerequisite
 
 [agterm](https://github.com/umputun/agterm) is a separate macOS terminal, by a different author.

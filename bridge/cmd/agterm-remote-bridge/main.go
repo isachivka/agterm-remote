@@ -112,7 +112,14 @@ const (
 const readyLine = "ready: listening on"
 
 func main() {
-	// The one subcommand, decided on the bare first argument before the daemon's flags are parsed.
+	if len(os.Args) > 1 && (os.Args[1] == "voice-mic" || os.Args[1] == "voice-catalog") {
+		if err := localVoice(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	// Decide local subcommands before parsing daemon flags.
 	// See undofit.go.
 	if handled, code := subcommand(os.Args[1:], os.Stdout, os.Stderr, notify); handled {
 		os.Exit(code)

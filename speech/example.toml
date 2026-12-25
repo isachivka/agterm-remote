@@ -1,0 +1,42 @@
+wake = "jarvis"
+wake_aliases = ["jar vis"]
+confirm = true
+conversation = false
+mic = "0"
+threshold = 550
+silence_ms = 900
+timeout = 180
+stt = ["./asr/.build/release/parakeet"]
+tts = ["say", "-v", "Daniel"]
+
+[sessions]
+# Local echo works without an agent. Pick a real target explicitly.
+"test" = ["echo"]
+# "project" = ["mailbox", "exact-session-name"]
+# "review" = ["agterm", "session-id:pane-id"]
+# "assistant" = ["command", "/absolute/path/to/your-agent"]
+
+[plugins]
+stt = "voice.audio:Parakeet"
+tts = "voice.audio:CommandSpeaker"
+input = "voice.audio:Microphone"
+panel = "voice.display:Panel"
+
+[transports.echo]
+factory = "voice.transport:Echo"
+
+[transports.mailbox]
+factory = "voice.mailbox:Mailbox"
+name = "voice"
+
+[transports.agterm]
+factory = "voice.transport:Terminal"
+argv = ["agtermctl", "msg", "send", "--to", "{target}", "--stdin"]
+
+[transports.command]
+factory = "voice.transport:Command"
+
+# Opt-in keystrokes. Use only with an isolated, known agent pane.
+[transports.type]
+factory = "voice.transport:Terminal"
+argv = ["agtermctl", "session", "type", "--pane-id", "{target}", "--stdin"]

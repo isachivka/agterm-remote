@@ -204,6 +204,7 @@ fun AgtermScreen(
     limits: LimitsState = LimitsState(),
     /** The card's refresh button: asks the bridge past its cache. */
     onRefreshLimits: () -> Unit = {},
+    onVoice: () -> Unit = {},
 ) {
     val watching = (state as? AgtermUiState.Sessions)?.watching
     // The hierarchy, built once per state and read by the header control as well as by the list.
@@ -310,6 +311,9 @@ fun AgtermScreen(
                     )
                 }
             } else {
+                if (state is AgtermUiState.Sessions) {
+                    androidx.compose.material3.TextButton(onClick = onVoice) { Text("Voice") }
+                }
                 IconButton(
                     onClick = onOpenSettings,
                     modifier = Modifier.testTag(TAG_OPEN_SETTINGS),

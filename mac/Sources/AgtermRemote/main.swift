@@ -20,6 +20,11 @@ import AppKit
 /// is the property that sentence was really protecting.
 @MainActor
 final class MenuBarApp: NSObject, NSApplicationDelegate {
+    private let voice = VoiceMenu()
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        voice.applicationShouldTerminate(sender)
+    }
 
     private var item: NSStatusItem?
     /// The one window. See `SettingsWindow`.
@@ -138,6 +143,7 @@ final class MenuBarApp: NSObject, NSApplicationDelegate {
         // glyph rather than an optimistic default.
         apply(.notChecked, to: item)
         self.item = item
+        if CommandLine.arguments.contains("--start-voice") { voice.start() }
         // **The main menu, which is how macOS delivers ⌘V.**
         //
         // Without it every text field in this app is type-only: the standard editing commands are
@@ -416,6 +422,7 @@ final class MenuBarApp: NSObject, NSApplicationDelegate {
             // **`stopAndWait`, not `stop`.** The kill is off the caller's thread now, and this line is
             // immediately followed by this process ceasing to exist — a stop that returned early here
             // would take the app with it before the signal was ever delivered.
+            self?.voice.stop()
             self?.bridge?.stopAndWait()
             // Not NSApp.terminate: a modal alert on screen would swallow it, and something that was
             // sent SIGTERM has already been told to go rather than asked.
@@ -979,6 +986,7 @@ final class MenuBarApp: NSObject, NSApplicationDelegate {
             menu.addItem(line)
             menu.addItem(.separator())
         }
+        voice.attach(to: menu)
         for model in MenuModel.items(
             paired: paired, hasAddress: hasAddress, launchesAtLogin: launchesAtLogin,
             bridge: state, implemented: implemented,
