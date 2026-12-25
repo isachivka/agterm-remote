@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/isachivka/agterm-remote/compare/v0.12.0...v0.13.0) (2026-12-25)
+
+
+### Features
+
+* **android:** control voice sessions from a Bluetooth headset with the screen off ([#138](https://github.com/isachivka/agterm-remote/issues/138)) ([32064fc](https://github.com/isachivka/agterm-remote/commit/32064fc850fbe743448292fe1e5b2581bad03d91))
+
 ## [0.12.0](https://github.com/isachivka/agterm-remote/compare/v0.11.2...v0.12.0) (2026-12-25)
 
 
