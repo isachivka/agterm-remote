@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/isachivka/agterm-remote/compare/v0.13.0...v0.14.0) (2026-12-26)
+
+
+### Features
+
+* **android:** use the phone microphone with Bluetooth headset controls and replies ([#140](https://github.com/isachivka/agterm-remote/issues/140)) ([0d18366](https://github.com/isachivka/agterm-remote/commit/0d1836615cbb66a0150dc3a2387c8128feaeefa3))
+
 ## [0.13.0](https://github.com/isachivka/agterm-remote/compare/v0.12.0...v0.13.0) (2026-12-25)
 
 
