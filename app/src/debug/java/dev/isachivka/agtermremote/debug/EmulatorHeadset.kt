@@ -4,6 +4,7 @@ import android.media.AudioDeviceInfo
 import android.util.Base64
 import dev.isachivka.agtermremote.agterm.BridgeConnection
 import dev.isachivka.agtermremote.agterm.HeadsetService
+import dev.isachivka.agtermremote.agterm.VoiceInput
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -12,7 +13,28 @@ import java.nio.ByteOrder
 
 /** Debug-only audio and a fixed local peer. Never opens a socket to a paired computer. */
 internal class EmulatorHeadset : HeadsetService() {
-    companion object { val wire = ByteArrayOutputStream() }
+    companion object {
+        val wire = ByteArrayOutputStream()
+        var finishVoice: ((Boolean) -> Unit)? = null
+    }
+
+    override fun createVoiceInput(): VoiceInput = object : VoiceInput {
+        private var connected = true
+        @Volatile private var audio = false
+        override suspend fun start(output: AudioDeviceInfo, onEnd: () -> Unit) {
+            // A transient SCO disconnect precedes the stable input on the Pixel.
+            onEnd()
+            audio = true
+            finishVoice = { stillPaired ->
+                connected = stillPaired
+                audio = false
+                onEnd()
+            }
+        }
+        override fun audioConnected() = audio
+        override fun headsetConnected() = connected
+        override fun close() { finishVoice = null }
+    }
 
     override fun accepts(type: Int) = type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
         type == AudioDeviceInfo.TYPE_BUILTIN_MIC
@@ -30,6 +52,7 @@ internal class EmulatorHeadset : HeadsetService() {
         val targets = """{"ok":true,"targets":[{"id":"tab","peer":"lab","title":"Test","group":"Lab"}]}"""
         val replies = object : InputStream() {
             var pending = false
+            var sequence = 0
             var bytes = byteArrayOf().inputStream()
             override fun read(): Int = error("Use buffered read")
             override fun read(b: ByteArray, off: Int, len: Int): Int {
@@ -38,11 +61,12 @@ internal class EmulatorHeadset : HeadsetService() {
                     val response = when (req.getString("verb")) {
                         "voice-list" -> targets
                         "voice-send" -> {
+                            sequence++
                             pending = true
                             """{"ok":true}"""
                         }
-                        else -> if (pending && req.optString("clip") != "lab-clip") {
-                            """{"ok":true,"clip":"lab-clip","audio":"${wave()}"}"""
+                        else -> if (pending && req.optString("clip") != "lab-clip-$sequence") {
+                            """{"ok":true,"clip":"lab-clip-$sequence","audio":"${wave()}"}"""
                         } else """{"ok":true}"""
                     }
                     bytes = (response + "\n").byteInputStream()

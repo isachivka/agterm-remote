@@ -23,7 +23,7 @@ it.
 
 Holding the talk button records audio in memory. On release the app sends the recording through the paired connection to the Mac. Its configured transcription tool processes a temporary WAV. The resulting text is sent to the selected agent through Mailbox and may be retained in session history. Spoken replies travel back as audio. The phone uses a temporary private playback file and deletes it after playback. The selected session ID is stored locally. The Mac microphone is a separate, optional input.
 
-**Headset mode** starts only when enabled from the Voice screen. A visible foreground service listens for media buttons while the screen is locked. You choose the phone or headset microphone each time you enable the mode. The first press starts microphone capture and the next sends that recording. Stopping the service or losing the headset discards a recording in progress. The service keeps the phone awake temporarily after a press to receive replies. It does not restart itself after the process is killed.
+**Headset mode** starts only when enabled from the Voice screen. A visible foreground service listens for media buttons while the screen is locked. You choose the phone or headset microphone each time you enable the mode. The first press starts microphone capture and the next sends that recording. In AirPods mode the app interprets the end of Bluetooth voice input while the headset stays connected as the second press. An unexpected end to that audio stream can also send the recording. Stopping the service or disconnecting the headset discards a recording in progress. The service keeps the phone awake temporarily after a press to receive replies. It does not restart itself after the process is killed.
 
 ## What is stored on the phone, and only on the phone
 
@@ -38,6 +38,7 @@ key, which is why an uninstall means pairing again.
 
 ## Permissions, and why each exists
 
+- **Nearby devices (Bluetooth connect)** — requested only for AirPods mic to control voice input on a connected headset. The app does not scan for nearby devices.
 - **Microphone** — to capture speech on the Voice screen or in user-enabled headset mode while locked. Terminal features work without microphone access.
 - **Foreground service for microphone and playback** — to keep headset controls and voice replies available with the screen off.
 - **Modify audio settings** — to select the headset for communication and release it when the mode stops.
