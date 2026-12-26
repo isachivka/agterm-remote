@@ -76,6 +76,16 @@ internal open class HeadsetService : Service() {
     private var ack = ""
     private var stopped = false
     private var routeRequested = false
+    private var focused = false
+    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        .setOnAudioFocusChangeListener { change ->
+            if (change == AudioManager.AUDIOFOCUS_LOSS ||
+                change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                finish("Audio taken by another app. Restart headset mode")
+            }
+        }.build()
 
     protected open fun openLink(): BridgeConnection? = connect(this)
     protected open fun accepts(type: Int) =
@@ -162,10 +172,14 @@ internal open class HeadsetService : Service() {
                         finish("Session changed. Select it again")
                         return@launch
                     }
+                    focused = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                    if (!focused) {
+                        finish("Audio busy. Try again after playback or calls end")
+                        return@launch
+                    }
                     media.isActive = true
                     report("Connecting headset…", true)
                     readyTone()
-                    check(audio.communicationDevice?.id == output.id)
                     armed = true
                     report("Ready · press once to record")
                     listen()
@@ -186,7 +200,6 @@ internal open class HeadsetService : Service() {
         output = candidates.firstOrNull { it.id == audio.communicationDevice?.id }
             ?: candidates.singleOrNull() ?: return false
         audio.registerAudioDeviceCallback(devices, Handler(mainLooper))
-        acquireRoute()
         return true
     }
 
@@ -230,7 +243,14 @@ internal open class HeadsetService : Service() {
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
             .setBufferSizeInBytes(pcm.size * 2).setTransferMode(AudioTrack.MODE_STATIC).build()
         try {
-            check(track.setPreferredDevice(output))
+            // Keep the headset in media mode until a recording actually needs SCO.
+            val mediaDevice = if (output.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+                val paired = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                    .filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+                paired.singleOrNull { it.address.isNotEmpty() && it.address == output.address }
+                    ?: paired.singleOrNull() ?: run { acquireRoute(); output }
+            } else output
+            check(track.setPreferredDevice(mediaDevice))
             check(track.write(pcm, 0, pcm.size) == pcm.size)
             track.play()
             delay(350)
@@ -351,6 +371,7 @@ internal open class HeadsetService : Service() {
         if (::media.isInitialized) media.release()
         if (::output.isInitialized) audio.unregisterAudioDeviceCallback(devices)
         if (routeRequested) audio.clearCommunicationDevice()
+        if (focused) audio.abandonAudioFocusRequest(focus)
         if (wake.isHeld) wake.release()
         link.close()
         super.onDestroy()
