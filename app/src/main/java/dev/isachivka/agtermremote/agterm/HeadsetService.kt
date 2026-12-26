@@ -25,8 +25,9 @@ internal data class HeadsetState(
     val error: String? = null,
 )
 
-internal fun headsetAttributes(): AudioAttributes = AudioAttributes.Builder()
-    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+internal fun headsetAttributes(device: AudioDeviceInfo): AudioAttributes = AudioAttributes.Builder()
+    .setUsage(if (device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+        AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
 /** A user-armed session. No boot receiver, implicit restart or background microphone startup. */
@@ -230,6 +231,31 @@ internal open class HeadsetService : Service() {
         }
     }
 
+    private fun releaseRoute() {
+        if (routeRequested) {
+            audio.clearCommunicationDevice()
+            routeRequested = false
+        }
+    }
+
+    // Recording needs SCO. Playback uses the matching stereo endpoint so a
+    // pending hands-free disconnect cannot take a reply down with it.
+    private suspend fun mediaOutput(): AudioDeviceInfo {
+        if (output.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return output
+        val paired = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+        val stereo = paired.singleOrNull { it.address.isNotEmpty() && it.address == output.address }
+            ?: paired.singleOrNull { it.address.isEmpty() || output.address.isEmpty() }
+        if (stereo != null) {
+            withTimeout(4500) {
+                while (audio.communicationDevice?.id == output.id) delay(50)
+            }
+            return stereo
+        }
+        acquireRoute()
+        return output
+    }
+
     // A real, finite ready cue makes the playback session eligible for headset controls.
     private suspend fun readyTone() {
         val pcm = ShortArray(4000) { i ->
@@ -243,14 +269,7 @@ internal open class HeadsetService : Service() {
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
             .setBufferSizeInBytes(pcm.size * 2).setTransferMode(AudioTrack.MODE_STATIC).build()
         try {
-            // Keep the headset in media mode until a recording actually needs SCO.
-            val mediaDevice = if (output.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
-                val paired = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                    .filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
-                paired.singleOrNull { it.address.isNotEmpty() && it.address == output.address }
-                    ?: paired.singleOrNull() ?: run { acquireRoute(); output }
-            } else output
-            check(track.setPreferredDevice(mediaDevice))
+            check(track.setPreferredDevice(mediaOutput()))
             check(track.write(pcm, 0, pcm.size) == pcm.size)
             track.play()
             delay(350)
@@ -321,6 +340,7 @@ internal open class HeadsetService : Service() {
                 finish("Check headset and Mac connection")
             } finally {
                 held = null
+                releaseRoute()
                 sending = false
             }
         }
@@ -332,10 +352,11 @@ internal open class HeadsetService : Service() {
                 val clip = io.withLock { withContext(Dispatchers.IO) { link.pollVoice(ack) } }
                 if (clip != null && held == null && !sending) {
                     val job = scope.launch {
-                        report("Speaking", true)
+                        report("Preparing reply…")
                         try {
-                            acquireRoute()
-                            play(this@HeadsetService, clip.wave, output)
+                            play(this@HeadsetService, clip.wave, mediaOutput()) {
+                                report("Speaking", true)
+                            }
                             report("Ready · press once to record")
                         } catch (_: TimeoutCancellationException) {
                             report("Headset audio unavailable")
@@ -345,6 +366,7 @@ internal open class HeadsetService : Service() {
                             report("Could not play reply")
                             cue(ToneGenerator.TONE_PROP_NACK)
                         } finally {
+                            releaseRoute()
                             ack = clip.id
                         }
                     }
@@ -370,7 +392,7 @@ internal open class HeadsetService : Service() {
         finish()
         if (::media.isInitialized) media.release()
         if (::output.isInitialized) audio.unregisterAudioDeviceCallback(devices)
-        if (routeRequested) audio.clearCommunicationDevice()
+        releaseRoute()
         if (focused) audio.abandonAudioFocusRequest(focus)
         if (wake.isHeld) wake.release()
         link.close()

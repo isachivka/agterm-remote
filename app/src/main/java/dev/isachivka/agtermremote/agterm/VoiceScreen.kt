@@ -77,12 +77,17 @@ internal suspend fun capture(
     }
 }
 
-internal suspend fun play(context: Context, data: ByteArray, device: android.media.AudioDeviceInfo? = null) {
+internal suspend fun play(
+    context: Context,
+    data: ByteArray,
+    device: android.media.AudioDeviceInfo? = null,
+    started: () -> Unit = {},
+) {
     val file = File.createTempFile("voice", ".wav", context.cacheDir)
     val player = MediaPlayer()
     try {
         if (device != null) {
-            player.setAudioAttributes(headsetAttributes())
+            player.setAudioAttributes(headsetAttributes(device))
         }
         withContext(Dispatchers.IO) {
             file.writeBytes(data)
@@ -90,8 +95,23 @@ internal suspend fun play(context: Context, data: ByteArray, device: android.med
             player.prepare()
         }
         if (device != null) check(player.setPreferredDevice(device))
+        if (device != null) player.setVolume(0f, 0f)
         player.start()
-        while (player.isPlaying) delay(80)
+        if (device != null) {
+            withTimeout(3500) {
+                while (player.routedDevice?.id != device.id) {
+                    check(player.isPlaying)
+                    delay(20)
+                }
+            }
+            player.seekTo(0)
+            player.setVolume(1f, 1f)
+        }
+        started()
+        while (player.isPlaying) {
+            if (device != null) check(player.routedDevice?.id == device.id || !player.isPlaying)
+            delay(50)
+        }
     } finally {
         player.release()
         file.delete()
