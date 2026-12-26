@@ -4,9 +4,15 @@ Open **Voice** in the Android session list. Pick a session, enable the microphon
 
 ## Headset mode on Android
 
-Connect a Bluetooth headset with call audio enabled. Choose a session, allow microphone access and tap **Headset · screen off** while the app is open. Choose **Phone mic** for AirPods to keep both presses in media mode, or **Headset mic** to capture directly on the headset. Some headsets repurpose their button during call audio. Wait for the ready cue before locking the phone. Press Play/Pause once, wait for the beep, speak, and press again to send. Press during a spoken answer to interrupt it and start a new recording. Stop from the screen or media notification. A disconnected headset ends the mode. An unfinished recording is discarded on stop or after two minutes.
+Connect your headset with call and media audio enabled. Choose a session in **Voice**, allow microphone access and tap **Headset · screen off**. Choose an input before locking the screen.
 
-Headset mode requests audio focus and may pause your music or video. In Headset mic mode it requests the call audio route for recording and releases it afterwards. Replies use the same headset’s stereo media output when available. Playback starts muted until Android confirms the selected output. Android can release that route during silence without ending the session. A call or another player can take over audio focus and media buttons. The press counter on the Headset panel shows which presses reached this app. Close the other player and restart headset mode to reacquire control. The app does not use accessibility services or a continuous silent track. Bluetooth routing and button mapping depend on the physical headset.
+- **AirPods mic** uses the Bluetooth voice input profile. Allow Nearby devices access when prompted. Press the stem once, wait for the recording beep, speak, then press again to send. Wait for the ready cue before locking the phone. Recording only begins after the app verifies a stable headset input. It never switches to phone capture on failure.
+- **Phone mic** records on the phone and keeps both headset presses in media mode.
+- **Headset mic** uses the standard call audio route for other headsets that deliver media buttons while recording.
+
+In AirPods mode the second press normally ends the Bluetooth voice input session. Android reports this as an audio disconnection, so only the first press may appear in the media button count. The app ignores startup transitions and checks that the same headset remains connected, call audio has ended and the phone is outside a call before sending. An unexpected end to voice input while the headset stays connected can also finish a turn. Button behavior varies by headset and firmware.
+
+Press during a reply to interrupt it and record again. A call or another player may take audio focus. Restart headset mode if this happens. Stop from the screen or notification to discard an unfinished recording. Recordings that reach two minutes are discarded. Replies use stereo when available. Playback starts muted until Android confirms the selected output.
 
 For an emulator-only smoke test, use a disposable Android emulator with the debug and instrumentation APKs and microphone access for the debug app. Run HeadsetScreenOffTest with the instrumentation argument headsetLab=yes. This uses a debug-only synthetic peer, the emulator microphone and speaker, and Android media events. It never sends a request to a paired Mac.
 

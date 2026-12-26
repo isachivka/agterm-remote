@@ -42,15 +42,18 @@ internal data class VoiceTarget(val id: String, val peer: String, val group: Str
 internal data class VoiceClip(val id: String, val wave: ByteArray)
 private data class Turn(val target: VoiceTarget, val bytes: ByteArray)
 
+internal const val MAX_RECORDING_BYTES = 120 * 32000
+
 @SuppressLint("MissingPermission") // Checked on resume and requested on the first press.
 internal suspend fun capture(
     held: AtomicBoolean,
     input: android.media.AudioDeviceInfo? = null,
+    voice: VoiceInput? = null,
     started: () -> Unit = {},
 ): ByteArray = withContext(Dispatchers.IO) {
     val format = AudioFormat.ENCODING_PCM_16BIT
     val mono = AudioFormat.CHANNEL_IN_MONO
-    val source = if (input == null || input.type == AudioDeviceInfo.TYPE_BUILTIN_MIC)
+    val source = if (voice != null || input == null || input.type == AudioDeviceInfo.TYPE_BUILTIN_MIC)
         MediaRecorder.AudioSource.VOICE_RECOGNITION
         else MediaRecorder.AudioSource.VOICE_COMMUNICATION
     val mic = AudioRecord(source, 16000, mono, format,
@@ -59,7 +62,27 @@ internal suspend fun capture(
         if (input != null) check(mic.setPreferredDevice(input))
         mic.startRecording()
         check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-        if (input != null) {
+        if (input != null && voice != null) {
+            // Discard all warm-up frames, including any from a temporary phone route.
+            val scratch = ByteArray(3200)
+            var stableSince = 0L
+            withTimeout(5000) {
+                while (held.get()) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val count = mic.read(scratch, 0, scratch.size, AudioRecord.READ_NON_BLOCKING)
+                    check(count >= 0)
+                    if (mic.routedDevice?.id != input.id || !voice.audioConnected()) {
+                        stableSince = 0L
+                    } else if (count > 0) {
+                        if (stableSince == 0L) stableSince = now
+                        if (now - stableSince >= 550) break
+                    }
+                    delay(30)
+                }
+            }
+            scratch.fill(0)
+            if (!held.get()) return@withContext ByteArray(0)
+        } else if (input != null) {
             withTimeout(2500) {
                 while (mic.routedDevice?.id != input.id) delay(25)
             }
@@ -67,9 +90,10 @@ internal suspend fun capture(
         started()
         val out = ByteArrayOutputStream()
         val buf = ByteArray(1600)
-        while (held.get() && isActive && out.size() < 120 * 32000) {
-            if (input != null) check(mic.routedDevice?.id == input.id)
+        while (held.get() && isActive && out.size() < MAX_RECORDING_BYTES) {
+            if (input != null && mic.routedDevice?.id != input.id) break
             val n = mic.read(buf, 0, buf.size)
+            if (input != null && mic.routedDevice?.id != input.id) break
             check(n > 0)
             out.write(buf, 0, n)
         }
@@ -152,6 +176,17 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
     var recorder by remember { mutableStateOf<Job?>(null) }
 
     var chooseMic by remember { mutableStateOf(false) }
+    var pendingTarget by remember { mutableStateOf<VoiceTarget?>(null) }
+    var bluetoothDenied by remember { mutableStateOf(false) }
+    val nearby = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        val requested = pendingTarget
+        pendingTarget = null
+        bluetoothDenied = !allowed
+        if (allowed && requested != null && selected == requested.id && granted) {
+            chooseMic = false
+            HeadsetService.start(context, requested, ack, MicSource.AIRPODS)
+        }
+    }
     val headset by HeadsetService.state.collectAsState()
     if (headset.active) {
         HeadsetPanel(headset) { HeadsetService.stop(context) }
@@ -261,13 +296,20 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
                     text = {
                         Column {
                             Text("Use the headset button to start and send. Replies play in your headphones.")
-                            Text("For AirPods, choose the phone mic to keep both presses working.",
-                                Modifier.padding(top = 12.dp))
-                            for (phone in listOf(true, false)) {
+                            Text("AirPods mic uses Bluetooth voice input. Ending voice input sends your recording.",
+                                Modifier.padding(vertical = 8.dp))
+                            if (bluetoothDenied) Text("AirPods mic needs Nearby devices access.", color = colors.error)
+                            for (mic in MicSource.entries) {
                                 OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = idle && enabled, onClick = {
-                                    chooseMic = false
-                                    HeadsetService.start(context, target, ack, phoneMic = phone)
-                                }) { Text(if (phone) "Phone mic" else "Headset mic") }
+                                    if (mic == MicSource.AIRPODS && context.checkSelfPermission(
+                                            Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                                        pendingTarget = target
+                                        nearby.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                                    } else {
+                                        chooseMic = false
+                                        HeadsetService.start(context, target, ack, mic)
+                                    }
+                                }) { Text(mic.label) }
                             }
                         }
                     },
@@ -338,11 +380,11 @@ private fun HeadsetPanel(state: HeadsetState, stop: () -> Unit) {
             Icon(androidx.compose.ui.res.painterResource(dev.isachivka.agtermremote.ui.AppIcons.HeadsetVoice),
                 contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
             Text("Headset", style = MaterialTheme.typography.headlineMedium)
-            Text(if (state.phoneMic) "Phone mic" else "Headset mic")
+            Text(state.mic.label)
             Text(state.title, style = MaterialTheme.typography.titleMedium)
             Text(state.status, color = MaterialTheme.colorScheme.primary)
             Text("After the ready tone, lock your phone. Press once to record, speak after the beep, then press again to send.")
-            Text("Button presses · ${state.presses}", style = MaterialTheme.typography.labelMedium)
+            Text("Media button events · ${state.presses}", style = MaterialTheme.typography.labelMedium)
             OutlinedButton(onClick = stop) { Text("Stop headset mode") }
         }
     }

@@ -43,24 +43,26 @@ class HeadsetScreenOffTest {
         }
     }
 
-    @Test fun toggleWhileAsleep() = exerciseHeadset(false)
+    @Test fun toggleWhileAsleep() = exerciseHeadset(MicSource.HEADSET)
 
-    @Test fun phoneMicWhileAsleep() = exerciseHeadset(true)
+    @Test fun phoneMicWhileAsleep() = exerciseHeadset(MicSource.PHONE)
 
-    private fun exerciseHeadset(phoneMic: Boolean) {
+    @Test fun repeatedVoiceInputWhileAsleep() = exerciseHeadset(MicSource.AIRPODS)
+
+    private fun exerciseHeadset(mic: MicSource) {
         assumeTrue(Build.MODEL.contains("sdk_gphone") &&
             InstrumentationRegistry.getArguments().getString("headsetLab") == "yes")
         val context = instrumentation.targetContext
         val power = context.getSystemService(PowerManager::class.java)!!
         val intent = Intent(context, EmulatorHeadset::class.java)
-            .putExtra("phoneMic", phoneMic)
+            .putExtra("mic", mic.name)
             .putExtra("session", "tab").putExtra("peer", "lab").putExtra("title", "Test")
         EmulatorHeadset.wire.reset()
         ActivityScenario.launch(ComposeHostActivity::class.java).use { scenario ->
             try {
                 scenario.onActivity { it.startForegroundService(intent) }
                 await { HeadsetService.state.value.status.startsWith("Ready") }
-                check(HeadsetService.state.value.phoneMic == phoneMic)
+                check(HeadsetService.state.value.mic == mic)
                 Thread.sleep(500)
                 shell("input keyevent KEYCODE_SLEEP")
                 await { !power.isInteractive }
@@ -69,27 +71,36 @@ class HeadsetScreenOffTest {
                 audio.clearCommunicationDevice()
                 Thread.sleep(8500)
                 check(HeadsetService.state.value.active)
-                shell("cmd media_session dispatch play-pause")
-                await { HeadsetService.state.value.status.startsWith("Recording") }
-                Thread.sleep(900)
-                shell("cmd media_session dispatch play-pause")
-                await { HeadsetService.state.value.status == "Speaking" }
-                await { HeadsetService.state.value.status.startsWith("Ready") }
-                await { EmulatorHeadset.wire.toString().contains("lab-clip") }
-                check(!power.isInteractive)
-                check(HeadsetService.state.value.presses == 2)
-                val commands = EmulatorHeadset.wire.toString().lineSequence()
+                val voice = mic == MicSource.AIRPODS
+                val count = if (voice) 3 else 1
+                repeat(count) { index ->
+                    shell("cmd media_session dispatch play-pause")
+                    await { HeadsetService.state.value.status.startsWith("Recording") }
+                    Thread.sleep(900)
+                    if (voice) instrumentation.runOnMainSync { EmulatorHeadset.finishVoice!!(true) }
+                    else shell("cmd media_session dispatch play-pause")
+                    await { HeadsetService.state.value.status == "Speaking" }
+                    await { HeadsetService.state.value.status.startsWith("Ready") }
+                    await { EmulatorHeadset.wire.toString().contains("lab-clip-${index + 1}") }
+                    check(!power.isInteractive)
+                }
+                check(HeadsetService.state.value.presses == if (voice) count else 2)
+                val sent = EmulatorHeadset.wire.toString().lineSequence()
                     .filter { it.isNotBlank() }.map { JSONObject(it) }
-                val sent = commands.single { it.getString("verb") == "voice-send" }
-                check(sent.getString("peer") == "lab" && sent.getString("session") == "tab")
-                check(sent.getString("content").length > 10668)
+                    .filter { it.getString("verb") == "voice-send" }.toList()
+                check(sent.size == count)
+                sent.forEach {
+                    check(it.getString("peer") == "lab" && it.getString("session") == "tab")
+                    check(it.getString("content").length > 10668)
+                }
                 shell("cmd media_session dispatch headsethook")
                 await { HeadsetService.state.value.status.startsWith("Recording") }
                 Thread.sleep(600)
-                context.stopService(intent)
+                if (voice) instrumentation.runOnMainSync { EmulatorHeadset.finishVoice!!(false) }
+                else context.stopService(intent)
                 await { !HeadsetService.state.value.active }
                 Thread.sleep(400)
-                check(EmulatorHeadset.wire.toString().lines().count { "voice-send" in it } == 1)
+                check(EmulatorHeadset.wire.toString().lines().count { "voice-send" in it } == count)
             } finally {
                 context.stopService(intent)
                 shell("input keyevent KEYCODE_WAKEUP")

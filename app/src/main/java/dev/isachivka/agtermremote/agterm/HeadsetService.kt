@@ -17,12 +17,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal enum class MicSource(val label: String) {
+    AIRPODS("AirPods mic"), PHONE("Phone mic"), HEADSET("Headset mic")
+}
+
 internal data class HeadsetState(
     val active: Boolean = false,
     val title: String = "",
     val status: String = "",
     val presses: Int = 0,
-    val phoneMic: Boolean = false,
+    val mic: MicSource = MicSource.HEADSET,
     val error: String? = null,
 )
 
@@ -40,11 +44,11 @@ internal open class HeadsetService : Service() {
         private val current = MutableStateFlow(HeadsetState())
         val state = current.asStateFlow()
 
-        fun start(context: Context, target: VoiceTarget, ack: String, phoneMic: Boolean) {
+        fun start(context: Context, target: VoiceTarget, ack: String, mic: MicSource) {
             if (current.value.active) return
             val intent = Intent(context, HeadsetService::class.java)
                 .putExtra("session", target.id).putExtra("peer", target.peer)
-                .putExtra("phoneMic", phoneMic)
+                .putExtra("mic", mic.name)
                 .putExtra("title", target.title).putExtra("ack", ack)
             try {
                 context.startForegroundService(intent)
@@ -71,7 +75,15 @@ internal open class HeadsetService : Service() {
     private lateinit var media: MediaSession
     private lateinit var destination: VoiceTarget
     private lateinit var output: AudioDeviceInfo
-    private var phoneMic = false
+    private var mic = MicSource.HEADSET
+    private val phoneMic get() = mic == MicSource.PHONE
+    private var voiceInput: VoiceInput? = null
+
+    protected open fun createVoiceInput(): VoiceInput {
+        if (checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) throw SecurityException()
+        return BluetoothVoiceInput(this)
+    }
     private var armed = false
     private var sending = false
     private var lastPress = -1000L
@@ -157,8 +169,8 @@ internal open class HeadsetService : Service() {
         destination = VoiceTarget(intent.getStringExtra("session").orEmpty(),
             intent.getStringExtra("peer").orEmpty(), "", intent.getStringExtra("title").orEmpty())
         ack = intent.getStringExtra("ack").orEmpty()
-        phoneMic = intent.getBooleanExtra("phoneMic", false)
-        current.value = HeadsetState(true, destination.title, "Connecting headset…", phoneMic = phoneMic)
+        mic = MicSource.entries.firstOrNull { it.name == intent.getStringExtra("mic") } ?: MicSource.HEADSET
+        current.value = HeadsetState(true, destination.title, "Connecting headset…", mic = mic)
         notices.createNotificationChannel(NotificationChannel(CHANNEL, "Headset mode", NotificationManager.IMPORTANCE_LOW))
         media = MediaSession(this, "AgtermVoice").apply {
             setCallback(buttons)
@@ -221,7 +233,7 @@ internal open class HeadsetService : Service() {
     }
 
     private suspend fun headsetInput(): AudioDeviceInfo {
-        acquireRoute()
+        if (voiceInput == null) acquireRoute()
         return withTimeout(8000) {
             var source: AudioDeviceInfo? = null
             while (source == null) {
@@ -236,6 +248,8 @@ internal open class HeadsetService : Service() {
     }
 
     private fun releaseRoute() {
+        voiceInput?.close()
+        voiceInput = null
         if (routeRequested) {
             audio.clearCommunicationDevice()
             routeRequested = false
@@ -315,6 +329,17 @@ internal open class HeadsetService : Service() {
             try {
                 speaking?.join()
                 report("Starting microphone…")
+                var confirmed = false
+                var ended = false
+                val voice = if (mic == MicSource.AIRPODS) createVoiceInput() else null
+                voiceInput = voice
+                voice?.start(output) {
+                    // Ignore the brief SCO disconnect/reconnect during microphone startup.
+                    if (confirmed && held === gate && voiceInput === voice) {
+                        ended = true
+                        gate.set(false)
+                    }
+                }
                 val input = if (phoneMic) {
                     audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
                         .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
@@ -324,30 +349,53 @@ internal open class HeadsetService : Service() {
                     report("Recording discarded · press to retry")
                     return@launch
                 }
-                val data = capture(gate, input) {
-                    scope.launch {
+                val data = capture(gate, input, voice) {
+                    scope.launch started@{
+                        if (held !== gate || !gate.get()) return@started
+                        confirmed = true
                         report("Recording · press again to send")
                         cue(ToneGenerator.TONE_PROP_BEEP)
                     }
                 }
+                sending = true
+                // The recorder can lose its route before Android delivers the HFP event.
+                if (voice != null && gate.get() && data.size in 8000 until MAX_RECORDING_BYTES) {
+                    withTimeoutOrNull(1200) { while (!ended) delay(25) }
+                }
+                confirmed = false
                 held = null
-                if (gate.get() || data.size < 8000) {
+                if (gate.get() || data.size !in 8000 until MAX_RECORDING_BYTES) {
                     report("Recording discarded · press to retry")
                     cue(ToneGenerator.TONE_PROP_NACK)
                     return@launch
                 }
-                sending = true
-                cue(ToneGenerator.TONE_PROP_BEEP2)
+                if (voice != null) {
+                    // The second press normally ends voice input rather than sending a media key.
+                    // A real headset loss, call or reconnect must discard the unfinished clip.
+                    delay(450)
+                    if (!voice.headsetConnected() || (ended && voice.audioConnected()) ||
+                        audio.mode != AudioManager.MODE_NORMAL ||
+                        audio.availableCommunicationDevices.none { it.id == output.id }) {
+                        finish("Headset interrupted · recording discarded")
+                        return@launch
+                    }
+                    releaseRoute()
+                } else cue(ToneGenerator.TONE_PROP_BEEP2)
                 report("Sending…")
                 io.withLock { withContext(Dispatchers.IO) { link.sendVoice(destination, data) } }
                 report("Sent · waiting for reply")
+            } catch (_: SecurityException) {
+                finish("Allow microphone and nearby device access")
+            } catch (_: TimeoutCancellationException) {
+                report("Microphone not ready · press to retry")
             } catch (e: BridgeRefused) {
                 report(e.reason)
                 cue(ToneGenerator.TONE_PROP_NACK)
             } catch (e: CancellationException) {
                 if (isActive) finish("Headset microphone unavailable")
             } catch (_: Exception) {
-                finish("Check headset and Mac connection")
+                if (voiceInput != null) report("AirPods voice input unavailable · press to retry")
+                else finish("Check headset and Mac connection")
             } finally {
                 held = null
                 releaseRoute()
