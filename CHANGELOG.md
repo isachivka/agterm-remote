@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/isachivka/agterm-remote/compare/v0.14.0...v0.15.0) (2026-12-26)
+
+
+### Features
+
+* **android:** support AirPods stem controls with Bluetooth voice input ([#142](https://github.com/isachivka/agterm-remote/issues/142)) ([1d64937](https://github.com/isachivka/agterm-remote/commit/1d6493753b8566571392f51e153c7d2ea006c7ba))
+
 ## [0.14.0](https://github.com/isachivka/agterm-remote/compare/v0.13.0...v0.14.0) (2026-12-26)
 
 
