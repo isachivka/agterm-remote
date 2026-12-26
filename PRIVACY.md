@@ -23,7 +23,7 @@ it.
 
 Holding the talk button records audio in memory. On release the app sends the recording through the paired connection to the Mac. Its configured transcription tool processes a temporary WAV. The resulting text is sent to the selected agent through Mailbox and may be retained in session history. Spoken replies travel back as audio. The phone uses a temporary private playback file and deletes it after playback. The selected session ID is stored locally. The Mac microphone is a separate, optional input.
 
-**Headset mode** starts only when enabled from the Voice screen. A visible foreground service listens for media buttons while the screen is locked. The first press starts microphone capture and the next sends that recording. Stopping the service or losing the headset discards a recording in progress. The service keeps the phone awake temporarily after a press to receive replies. It does not restart itself after the process is killed.
+**Headset mode** starts only when enabled from the Voice screen. A visible foreground service listens for media buttons while the screen is locked. You choose the phone or headset microphone each time you enable the mode. The first press starts microphone capture and the next sends that recording. Stopping the service or losing the headset discards a recording in progress. The service keeps the phone awake temporarily after a press to receive replies. It does not restart itself after the process is killed.
 
 ## What is stored on the phone, and only on the phone
 

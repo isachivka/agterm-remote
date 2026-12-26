@@ -43,22 +43,32 @@ class HeadsetScreenOffTest {
         }
     }
 
-    @Test fun toggleWhileAsleep() {
+    @Test fun toggleWhileAsleep() = exerciseHeadset(false)
+
+    @Test fun phoneMicWhileAsleep() = exerciseHeadset(true)
+
+    private fun exerciseHeadset(phoneMic: Boolean) {
         assumeTrue(Build.MODEL.contains("sdk_gphone") &&
             InstrumentationRegistry.getArguments().getString("headsetLab") == "yes")
         val context = instrumentation.targetContext
         val power = context.getSystemService(PowerManager::class.java)!!
         val intent = Intent(context, EmulatorHeadset::class.java)
+            .putExtra("phoneMic", phoneMic)
             .putExtra("session", "tab").putExtra("peer", "lab").putExtra("title", "Test")
         EmulatorHeadset.wire.reset()
         ActivityScenario.launch(ComposeHostActivity::class.java).use { scenario ->
             try {
                 scenario.onActivity { it.startForegroundService(intent) }
                 await { HeadsetService.state.value.status.startsWith("Ready") }
+                check(HeadsetService.state.value.phoneMic == phoneMic)
                 Thread.sleep(500)
                 shell("input keyevent KEYCODE_SLEEP")
                 await { !power.isInteractive }
-                Thread.sleep(700)
+                // Simulate the OS withdrawing the communication route while idle.
+                val audio = context.getSystemService(android.media.AudioManager::class.java)!!
+                audio.clearCommunicationDevice()
+                Thread.sleep(8500)
+                check(HeadsetService.state.value.active)
                 shell("cmd media_session dispatch play-pause")
                 await { HeadsetService.state.value.status.startsWith("Recording") }
                 Thread.sleep(900)
