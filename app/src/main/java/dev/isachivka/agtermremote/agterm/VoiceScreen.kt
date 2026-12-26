@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaPlayer
@@ -49,7 +50,8 @@ internal suspend fun capture(
 ): ByteArray = withContext(Dispatchers.IO) {
     val format = AudioFormat.ENCODING_PCM_16BIT
     val mono = AudioFormat.CHANNEL_IN_MONO
-    val source = if (input == null) MediaRecorder.AudioSource.VOICE_RECOGNITION
+    val source = if (input == null || input.type == AudioDeviceInfo.TYPE_BUILTIN_MIC)
+        MediaRecorder.AudioSource.VOICE_RECOGNITION
         else MediaRecorder.AudioSource.VOICE_COMMUNICATION
     val mic = AudioRecord(source, 16000, mono, format,
         maxOf(8192, AudioRecord.getMinBufferSize(16000, mono, format)))
@@ -149,6 +151,7 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
     val scope = rememberCoroutineScope()
     var recorder by remember { mutableStateOf<Job?>(null) }
 
+    var chooseMic by remember { mutableStateOf(false) }
     val headset by HeadsetService.state.collectAsState()
     if (headset.active) {
         HeadsetPanel(headset) { HeadsetService.stop(context) }
@@ -251,10 +254,30 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
             }
             Text(target?.title ?: "Choose a session", Modifier.padding(top = 16.dp),
                 fontWeight = FontWeight.Bold, maxLines = 1)
+            if (chooseMic && target != null) {
+                AlertDialog(
+                    onDismissRequest = { chooseMic = false },
+                    title = { Text("Headset microphone source") },
+                    text = {
+                        Column {
+                            Text("Use the headset button to start and send. Replies play in your headphones.")
+                            Text("For AirPods, choose the phone mic to keep both presses working.",
+                                Modifier.padding(top = 12.dp))
+                            for (phone in listOf(true, false)) {
+                                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = idle && enabled, onClick = {
+                                    chooseMic = false
+                                    HeadsetService.start(context, target, ack, phoneMic = phone)
+                                }) { Text(if (phone) "Phone mic" else "Headset mic") }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { chooseMic = false }) { Text("Cancel") } }
+                )
+            }
             headset.error?.let { Text(it, color = colors.error) }
             OutlinedButton(enabled = idle && enabled, onClick = {
                 if (!granted) permission.launch(Manifest.permission.RECORD_AUDIO)
-                else if (target != null) HeadsetService.start(context, target, ack)
+                else if (target != null) chooseMic = true
             }) { Text(if (granted) "Headset · screen off" else "Enable microphone") }
             Text(if (recording) "Recording · release to send" else status,
                 Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
@@ -315,6 +338,7 @@ private fun HeadsetPanel(state: HeadsetState, stop: () -> Unit) {
             Icon(androidx.compose.ui.res.painterResource(dev.isachivka.agtermremote.ui.AppIcons.HeadsetVoice),
                 contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
             Text("Headset", style = MaterialTheme.typography.headlineMedium)
+            Text(if (state.phoneMic) "Phone mic" else "Headset mic")
             Text(state.title, style = MaterialTheme.typography.titleMedium)
             Text(state.status, color = MaterialTheme.colorScheme.primary)
             Text("After the ready tone, lock your phone. Press once to record, speak after the beep, then press again to send.")

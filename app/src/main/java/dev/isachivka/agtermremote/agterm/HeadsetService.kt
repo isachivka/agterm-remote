@@ -22,6 +22,7 @@ internal data class HeadsetState(
     val title: String = "",
     val status: String = "",
     val presses: Int = 0,
+    val phoneMic: Boolean = false,
     val error: String? = null,
 )
 
@@ -39,10 +40,11 @@ internal open class HeadsetService : Service() {
         private val current = MutableStateFlow(HeadsetState())
         val state = current.asStateFlow()
 
-        fun start(context: Context, target: VoiceTarget, ack: String) {
+        fun start(context: Context, target: VoiceTarget, ack: String, phoneMic: Boolean) {
             if (current.value.active) return
             val intent = Intent(context, HeadsetService::class.java)
                 .putExtra("session", target.id).putExtra("peer", target.peer)
+                .putExtra("phoneMic", phoneMic)
                 .putExtra("title", target.title).putExtra("ack", ack)
             try {
                 context.startForegroundService(intent)
@@ -69,6 +71,7 @@ internal open class HeadsetService : Service() {
     private lateinit var media: MediaSession
     private lateinit var destination: VoiceTarget
     private lateinit var output: AudioDeviceInfo
+    private var phoneMic = false
     private var armed = false
     private var sending = false
     private var lastPress = -1000L
@@ -154,7 +157,8 @@ internal open class HeadsetService : Service() {
         destination = VoiceTarget(intent.getStringExtra("session").orEmpty(),
             intent.getStringExtra("peer").orEmpty(), "", intent.getStringExtra("title").orEmpty())
         ack = intent.getStringExtra("ack").orEmpty()
-        current.value = HeadsetState(true, destination.title, "Connecting headset…")
+        phoneMic = intent.getBooleanExtra("phoneMic", false)
+        current.value = HeadsetState(true, destination.title, "Connecting headset…", phoneMic = phoneMic)
         notices.createNotificationChannel(NotificationChannel(CHANNEL, "Headset mode", NotificationManager.IMPORTANCE_LOW))
         media = MediaSession(this, "AgtermVoice").apply {
             setCallback(buttons)
@@ -252,6 +256,7 @@ internal open class HeadsetService : Service() {
             }
             return stereo
         }
+        check(!phoneMic) { "Phone microphone mode requires stereo playback" }
         acquireRoute()
         return output
     }
@@ -280,7 +285,8 @@ internal open class HeadsetService : Service() {
 
     private fun cue(tone: Int) {
         scope.launch {
-            val generator = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 50) }.getOrNull()
+            val stream = if (phoneMic) AudioManager.STREAM_MUSIC else AudioManager.STREAM_VOICE_CALL
+            val generator = runCatching { ToneGenerator(stream, 40) }.getOrNull()
                 ?: return@launch
             try {
                 generator.startTone(tone, 140)
@@ -309,7 +315,11 @@ internal open class HeadsetService : Service() {
             try {
                 speaking?.join()
                 report("Starting microphone…")
-                val input = headsetInput()
+                val input = if (phoneMic) {
+                    audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
+                        .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+                        ?: return@launch finish("Phone microphone unavailable")
+                } else headsetInput()
                 if (!gate.get()) {
                     report("Recording discarded · press to retry")
                     return@launch
