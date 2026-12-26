@@ -68,7 +68,6 @@ internal open class HeadsetService : Service() {
     private lateinit var media: MediaSession
     private lateinit var destination: VoiceTarget
     private lateinit var output: AudioDeviceInfo
-    private lateinit var input: AudioDeviceInfo
     private var armed = false
     private var sending = false
     private var lastPress = -1000L
@@ -82,8 +81,12 @@ internal open class HeadsetService : Service() {
     protected open fun accepts(type: Int) =
         type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLE_HEADSET
 
-    private val routeChanged = AudioManager.OnCommunicationDeviceChangedListener { device ->
-        if (armed && device?.id != output.id) finish("Headset disconnected")
+    // Android may withdraw SCO after a few quiet seconds. Only removal of the
+    // selected device ends the session. Reacquire its audio route on demand.
+    private val devices = object : AudioDeviceCallback() {
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+            if (removed.any { it.id == output.id }) finish("Headset disconnected")
+        }
     }
 
     private val buttons = object : MediaSession.Callback() {
@@ -182,21 +185,36 @@ internal open class HeadsetService : Service() {
         val candidates = audio.availableCommunicationDevices.filter { accepts(it.type) }
         output = candidates.firstOrNull { it.id == audio.communicationDevice?.id }
             ?: candidates.singleOrNull() ?: return false
-        audio.addOnCommunicationDeviceChangedListener(mainExecutor, routeChanged)
-        routeRequested = audio.setCommunicationDevice(output)
-        check(routeRequested)
+        audio.registerAudioDeviceCallback(devices, Handler(mainLooper))
+        acquireRoute()
+        return true
+    }
+
+    private suspend fun acquireRoute() {
+        if (audio.availableCommunicationDevices.none { it.id == output.id }) {
+            finish("Headset disconnected")
+            throw CancellationException()
+        }
+        check(audio.setCommunicationDevice(output))
+        routeRequested = true
         withTimeout(8000) {
             while (audio.communicationDevice?.id != output.id) delay(80)
-            while (!::input.isInitialized) {
+        }
+    }
+
+    private suspend fun headsetInput(): AudioDeviceInfo {
+        acquireRoute()
+        return withTimeout(8000) {
+            var source: AudioDeviceInfo? = null
+            while (source == null) {
                 val sources = audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
                     .filter { accepts(it.type) }
-                val source = sources.singleOrNull() ?: sources.firstOrNull {
-                    it.address.isNotEmpty() && it.address == output.address
-                }
-                if (source != null) input = source else delay(80)
+                source = sources.singleOrNull { it.address.isNotEmpty() && it.address == output.address }
+                    ?: sources.singleOrNull()
+                if (source == null) delay(80)
             }
+            source
         }
-        return true
     }
 
     // A real, finite ready cue makes the playback session eligible for headset controls.
@@ -252,6 +270,11 @@ internal open class HeadsetService : Service() {
             try {
                 speaking?.join()
                 report("Starting microphone…")
+                val input = headsetInput()
+                if (!gate.get()) {
+                    report("Recording discarded · press to retry")
+                    return@launch
+                }
                 val data = capture(gate, input) {
                     scope.launch {
                         report("Recording · press again to send")
@@ -291,8 +314,11 @@ internal open class HeadsetService : Service() {
                     val job = scope.launch {
                         report("Speaking", true)
                         try {
+                            acquireRoute()
                             play(this@HeadsetService, clip.wave, output)
                             report("Ready · press once to record")
+                        } catch (_: TimeoutCancellationException) {
+                            report("Headset audio unavailable")
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -323,7 +349,7 @@ internal open class HeadsetService : Service() {
     override fun onDestroy() {
         finish()
         if (::media.isInitialized) media.release()
-        if (::output.isInitialized) audio.removeOnCommunicationDeviceChangedListener(routeChanged)
+        if (::output.isInitialized) audio.unregisterAudioDeviceCallback(devices)
         if (routeRequested) audio.clearCommunicationDevice()
         if (wake.isHeld) wake.release()
         link.close()

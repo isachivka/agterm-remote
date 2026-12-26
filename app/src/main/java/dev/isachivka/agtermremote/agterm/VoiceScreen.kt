@@ -49,7 +49,9 @@ internal suspend fun capture(
 ): ByteArray = withContext(Dispatchers.IO) {
     val format = AudioFormat.ENCODING_PCM_16BIT
     val mono = AudioFormat.CHANNEL_IN_MONO
-    val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, mono, format,
+    val source = if (input == null) MediaRecorder.AudioSource.VOICE_RECOGNITION
+        else MediaRecorder.AudioSource.VOICE_COMMUNICATION
+    val mic = AudioRecord(source, 16000, mono, format,
         maxOf(8192, AudioRecord.getMinBufferSize(16000, mono, format)))
     try {
         if (input != null) check(mic.setPreferredDevice(input))

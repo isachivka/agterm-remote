@@ -58,7 +58,11 @@ class HeadsetScreenOffTest {
                 Thread.sleep(500)
                 shell("input keyevent KEYCODE_SLEEP")
                 await { !power.isInteractive }
-                Thread.sleep(700)
+                // Simulate the OS withdrawing the communication route while idle.
+                val audio = context.getSystemService(android.media.AudioManager::class.java)!!
+                audio.clearCommunicationDevice()
+                Thread.sleep(8500)
+                check(HeadsetService.state.value.active)
                 shell("cmd media_session dispatch play-pause")
                 await { HeadsetService.state.value.status.startsWith("Recording") }
                 Thread.sleep(900)
