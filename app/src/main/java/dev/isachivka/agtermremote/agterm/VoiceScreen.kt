@@ -162,6 +162,7 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
     var refresh by remember { mutableIntStateOf(0) }
     var ready by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
+    var playerJob by remember { mutableStateOf<Job?>(null) }
     var playing by remember { mutableStateOf(false) }
     var outgoing by remember { mutableStateOf<Turn?>(null) }
     var status by remember { mutableStateOf("Connecting…") }
@@ -216,19 +217,24 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
                                 outgoing = null
                             }
                         }
-                        if (!recording) {
+                        if (!recording && !chooseMic) {
                             val clip = withContext(Dispatchers.IO) { link.pollVoice(ack) }
-                            if (clip != null && !recording && outgoing == null) {
+                            if (clip != null && !recording && !chooseMic && outgoing == null) {
                                 playing = true
                                 status = "Speaking"
                                 try {
-                                    play(context, clip.wave)
+                                    coroutineScope {
+                                        val job = launch { play(context, clip.wave) }
+                                        playerJob = job
+                                        job.join()
+                                    }
                                     status = "Ready"
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Exception) {
                                     status = "Could not play reply"
                                 }
+                                playerJob = null
                                 ack = clip.id
                                 playing = false
                             }
@@ -317,7 +323,8 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
                 )
             }
             headset.error?.let { Text(it, color = colors.error) }
-            OutlinedButton(enabled = idle && enabled, onClick = {
+            OutlinedButton(enabled = ready && target != null && !recording && outgoing == null, onClick = {
+                playerJob?.cancel()
                 if (!granted) permission.launch(Manifest.permission.RECORD_AUDIO)
                 else if (target != null) chooseMic = true
             }) { Text(if (granted) "Headset · screen off" else "Enable microphone") }
@@ -373,6 +380,7 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
 
 @Composable
 private fun HeadsetPanel(state: HeadsetState, stop: () -> Unit) {
+    val context = LocalContext.current
     BackHandler(onBack = stop)
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -383,7 +391,19 @@ private fun HeadsetPanel(state: HeadsetState, stop: () -> Unit) {
             Text(state.mic.label)
             Text(state.title, style = MaterialTheme.typography.titleMedium)
             Text(state.status, color = MaterialTheme.colorScheme.primary)
-            Text("After the ready tone, lock your phone. Press once to record, speak after the beep, then press again to send.")
+            if (state.paused) {
+                Button(onClick = { HeadsetService.action(context, HeadsetService.RESUME) }) {
+                    Text("Resume headset")
+                }
+                Text("Only the latest missed reply is kept. It won't play automatically.")
+            } else {
+                if (state.missed) {
+                    OutlinedButton(onClick = { HeadsetService.action(context, HeadsetService.REPLAY) }) {
+                        Text("Play latest missed reply")
+                    }
+                }
+                Text("After the ready tone, lock your phone. Press once to record, speak after the beep, then press again to send.")
+            }
             Text("Media button events · ${state.presses}", style = MaterialTheme.typography.labelMedium)
             OutlinedButton(onClick = stop) { Text("Stop headset mode") }
         }

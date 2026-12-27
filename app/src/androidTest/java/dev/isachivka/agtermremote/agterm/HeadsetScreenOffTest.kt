@@ -49,6 +49,95 @@ class HeadsetScreenOffTest {
 
     @Test fun repeatedVoiceInputWhileAsleep() = exerciseHeadset(MicSource.AIRPODS)
 
+    @Test fun transientFocusLossDuringReplyWhileLocked() {
+        assumeTrue(Build.MODEL.contains("sdk_gphone") &&
+            InstrumentationRegistry.getArguments().getString("headsetLab") == "yes")
+        val context = instrumentation.targetContext
+        val power = context.getSystemService(PowerManager::class.java)!!
+        val audio = context.getSystemService(android.media.AudioManager::class.java)!!
+        val other = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setOnAudioFocusChangeListener { }.build()
+        val intent = Intent(context, EmulatorHeadset::class.java)
+            .putExtra("mic", MicSource.AIRPODS.name)
+            .putExtra("session", "tab").putExtra("peer", "lab").putExtra("title", "Test")
+        val state = HeadsetService.state
+        EmulatorHeadset.wire.reset()
+        EmulatorHeadset.queued.clear()
+        ActivityScenario.launch(ComposeHostActivity::class.java).use { scenario ->
+            try {
+                scenario.onActivity { it.startForegroundService(intent) }
+                await { state.value.status.startsWith("Ready") }
+                shell("input keyevent KEYCODE_SLEEP")
+                await { !power.isInteractive }
+                EmulatorHeadset.queued.add("interrupted")
+                await { state.value.status == "Speaking" }
+                check(audio.requestAudioFocus(other) == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+                await { state.value.paused && state.value.missed }
+                audio.abandonAudioFocusRequest(other)
+                await { state.value.status.startsWith("Ready") }
+                check(state.value.active && !state.value.paused && state.value.missed && !power.isInteractive)
+                EmulatorHeadset.queued.add("fresh")
+                await { state.value.status == "Speaking" }
+                await { EmulatorHeadset.wire.toString().contains("fresh") }
+            } finally {
+                audio.abandonAudioFocusRequest(other)
+                context.stopService(intent)
+                EmulatorHeadset.queued.clear()
+                shell("input keyevent KEYCODE_WAKEUP")
+                shell("wm dismiss-keyguard")
+            }
+        }
+    }
+
+    @Test fun browserTakesFocus() {
+        assumeTrue(Build.MODEL.contains("sdk_gphone") &&
+            InstrumentationRegistry.getArguments().getString("headsetLab") == "yes")
+        val context = instrumentation.targetContext
+        val audio = context.getSystemService(android.media.AudioManager::class.java)!!
+        val browser = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
+            .setOnAudioFocusChangeListener { }.build()
+        val intent = Intent(context, EmulatorHeadset::class.java)
+            .putExtra("mic", MicSource.AIRPODS.name)
+            .putExtra("session", "tab").putExtra("peer", "lab").putExtra("title", "Test")
+        val state = HeadsetService.state
+        EmulatorHeadset.wire.reset()
+        EmulatorHeadset.queued.clear()
+        ActivityScenario.launch(ComposeHostActivity::class.java).use { scenario ->
+            try {
+                scenario.onActivity { it.startForegroundService(intent) }
+                await { state.value.status.startsWith("Ready") }
+                shell("cmd media_session dispatch play-pause")
+                await { state.value.status.startsWith("Recording") }
+                Thread.sleep(500)
+                check(audio.requestAudioFocus(browser) == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+                await { state.value.paused }
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                EmulatorHeadset.queued.addAll(listOf("first", "second", "third"))
+                await { EmulatorHeadset.wire.toString().contains("third") }
+                check(state.value.active && state.value.missed && state.value.paused)
+                check("voice-send" !in EmulatorHeadset.wire.toString())
+                audio.abandonAudioFocusRequest(browser)
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                scenario.onActivity { it.startService(Intent(intent).setAction(HeadsetService.RESUME)) }
+                await { state.value.status.startsWith("Ready") }
+                repeat(15) {
+                    Thread.sleep(100)
+                    check(state.value.status.startsWith("Ready") && state.value.missed)
+                }
+                check(state.value.mic == MicSource.AIRPODS && state.value.title == "Test")
+                scenario.onActivity { it.startService(Intent(intent).setAction(HeadsetService.REPLAY)) }
+                await { state.value.status == "Speaking" }
+                await { state.value.status.startsWith("Ready") && !state.value.missed }
+                shell("cmd media_session dispatch play-pause")
+                await { state.value.status.startsWith("Recording") }
+            } finally {
+                audio.abandonAudioFocusRequest(browser)
+                context.stopService(intent)
+                EmulatorHeadset.queued.clear()
+            }
+        }
+    }
+
     private fun exerciseHeadset(mic: MicSource) {
         assumeTrue(Build.MODEL.contains("sdk_gphone") &&
             InstrumentationRegistry.getArguments().getString("headsetLab") == "yes")
