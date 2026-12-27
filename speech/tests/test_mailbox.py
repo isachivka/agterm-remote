@@ -25,3 +25,40 @@ class Integration(unittest.TestCase):
         self.assertEqual(seen.get(timeout=5), (right, "pong"))
         peer.call("send", to=left, text="background")
         self.assertEqual(seen.get(timeout=5), (right, "background"))
+
+
+class Identity(unittest.TestCase):
+    def test_voice_prompt_follows_destination_on_each_send(self):
+        from unittest.mock import Mock, patch
+        from voice.narrator import Narrator
+        mic = Mailbox.__new__(Mailbox)
+        mic.failed, mic.selected, mic.allowed = False, {}, set()
+        mic.call = Mock()
+        mic.narrator = Narrator(Mock())
+        peers = [dict(id=h, name=h, harness=h) for h in ("claude-code", "codex", "other")]
+        with patch("voice.agterm.peers", return_value=peers):
+            for target, skill in (("claude-code", "/voice-coordinator"),
+                                  ("codex", "$voice-coordinator"),
+                                  ("other", "the voice-coordinator skill")):
+                mic.ask([target], "Check both batches.", 5)
+                sent = mic.call.call_args.kwargs
+                self.assertEqual(sent["to"], target)
+                header, body = sent["text"].split("\n", 1)
+                self.assertTrue(header.startswith("[Agterm voice "))
+                self.assertIn(skill, header)
+                self.assertEqual(header.count("voice-coordinator"), 1)
+                self.assertEqual(body, "Check both batches.")
+
+    def test_selected_session_renamed_and_old_name_reused(self):
+        from unittest.mock import Mock, patch
+        mic = Mailbox.__new__(Mailbox)
+        mic.selected = {"chosen": "original"}
+        mic.allowed = set()
+        mic.call, mic.notify, mic.narrator = Mock(), Mock(), Mock()
+        peers = [dict(id="chosen", name="updated"), dict(id="other", name="original")]
+        with patch("voice.agterm.peers", return_value=peers):
+            for name in ("original", "updated"):
+                mic.accept({"from": {"name": name}, "id": name, "text": name, "kind": "reply"})
+        self.assertEqual(mic.call.call_args_list[0].kwargs["fate"], "refused")
+        mic.notify.assert_called_once_with("original", "updated")
+        mic.narrator.finish.assert_called_once_with("original")

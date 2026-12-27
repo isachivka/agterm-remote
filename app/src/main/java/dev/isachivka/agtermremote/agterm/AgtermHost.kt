@@ -134,13 +134,19 @@ fun AgtermHost(
     }
 
     val voice = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    val voiceSession = androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableStateOf<String?>(null)
+    }
     if (voice.value) {
-        VoiceScreen(open = { connect(context) }, back = { voice.value = false })
+        VoiceScreen(open = { connect(context) }, back = { voice.value = false }, initialSession = voiceSession.value)
         return
     }
 
     AgtermScreen(
-        onVoice = { voice.value = true },
+        onVoice = { session ->
+            voiceSession.value = session
+            voice.value = true
+        },
         state = state,
         onRefresh = { sessions.refresh() },
         onOpen = { sessions.watch(it) },

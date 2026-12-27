@@ -145,7 +145,7 @@ internal suspend fun play(
 }
 
 @Composable
-internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
+internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit, initialSession: String? = null) {
     BackHandler(onBack = back)
     val context = LocalContext.current
     val view = androidx.compose.ui.platform.LocalView.current
@@ -156,7 +156,7 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val prefs = remember { context.getSharedPreferences("voice", Context.MODE_PRIVATE) }
-    var selected by rememberSaveable { mutableStateOf(prefs.getString("session", null)) }
+    var selected by rememberSaveable { mutableStateOf(initialSession ?: prefs.getString("session", null)) }
     var query by rememberSaveable { mutableStateOf("") }
     var rows by remember { mutableStateOf(emptyList<VoiceTarget>()) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -276,7 +276,14 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     placeholder = { Text("Find session or workspace") }, singleLine = true)
             }
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            LaunchedEffect(rows, initialSession) {
+                if (initialSession != null && selected == initialSession && query.isEmpty()) {
+                    val index = rows.indexOfFirst { it.id == initialSession }
+                    if (index >= 0) listState.scrollToItem(index)
+                }
+            }
+            LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(rows.filter { rows.size <= 5 || it.title.contains(query, true) || it.group.contains(query, true) }, key = { it.id }) { row ->
                     val active = target == row
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
@@ -293,7 +300,9 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
                     }
                 }
             }
-            Text(target?.title ?: "Choose a session", Modifier.padding(top = 16.dp),
+            val unavailable = ready && initialSession != null && initialSession == selected && target == null
+            Text(target?.title ?: if (unavailable) "Session unavailable · check left pane" else "Choose a session",
+                Modifier.padding(top = 16.dp),
                 fontWeight = FontWeight.Bold, maxLines = 1)
             if (chooseMic && target != null) {
                 AlertDialog(

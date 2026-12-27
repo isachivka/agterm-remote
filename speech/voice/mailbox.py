@@ -7,14 +7,19 @@ import subprocess as sp
 import threading
 import uuid
 
+from .narrator import Narrator, CodexLuna
+
 
 class Mailbox:
     def __init__(self, options, notify):
         self.notify = notify
         self.home = Path(os.environ.get("MAILBOX_HOME", Path.home() / ".local/state/mailbox"))
+        model = CodexLuna() if options.get("narrator") == "codex-luna" else None
+        self.narrator = Narrator(notify, model)
         self.identity = dict(session_id=str(uuid.uuid4()), load_id=str(uuid.uuid4()))
         self.disconnected = options.get("disconnected", "Connection lost. Restart the voice client.")
         self.name = options.get("name", "voice")
+        self.selected = {}
         self.allowed = {a[0] for a in options.get("addresses", [])}
         self.stop = threading.Event()
         self.lock = threading.Lock()
@@ -22,15 +27,14 @@ class Mailbox:
         self.failed = False
         assigned = self.call("register", cwd=os.getcwd(), title=self.name, protocol=1)
         try:
-            self.voice_progress = assigned.get("voice_progress", False)
             self.name = assigned["name"]
             print("Mailbox:", self.name, flush=True)
-            self.call("tag", tags={"role": "voice"})
+            self.call("tag", tags={"role": "agterm-audio"})
             self.stream = sp.Popen(["mailbox", "stream", self.identity["session_id"],
                                     "--load", self.identity["load_id"]], stdout=sp.PIPE)
             if json.loads(self.stream.stdout.readline())["type"] != "ping":
                 raise RuntimeError("Mailbox stream did not start")
-            for loop in (self.read, self.heartbeat):
+            for loop in (self.read, self.heartbeat, self.narrator.run):
                 threading.Thread(target=loop, daemon=True).start()
         except BaseException:
             self.close()
@@ -64,6 +68,7 @@ class Mailbox:
             if self.failed or self.stop.is_set():
                 return
             self.failed = True
+        self.narrator.close()
         self.notify("mailbox", self.disconnected)
 
     def read(self):
@@ -77,24 +82,52 @@ class Mailbox:
 
     def accept(self, event):
         sender = event["from"]["name"]
-        if sender not in self.allowed and sender != "mailbox":
+        # Mailbox v1 streams names. Resolve the current name against the
+        # selected session ID, retaining one spoken label across renames.
+        if sender != "mailbox" and sender not in self.allowed:
+            from .agterm import peers
+            try:
+                ids = [p["id"] for p in peers() if p["name"] == sender]
+            except (OSError, ValueError, sp.SubprocessError):
+                ids = []
+            if len(ids) == 1 and ids[0] in self.selected:
+                sender = self.selected[ids[0]]
+            else:
+                sender = None
+        if sender is None:
             self.call("delivery", message_id=event["id"], fate="refused",
                       reason="not selected for speech")
             return
         self.call("delivery", message_id=event["id"], fate="taken")
+        if event["kind"] == "reply":
+            self.narrator.finish(sender)
         self.notify(sender, event["text"])
 
     def ask(self, address, text, timeout):
         target, = address
         if self.failed:
             raise RuntimeError("Mailbox disconnected")
-        if not self.voice_progress:
-            text = "Voice request. Short spoken final in my language. No secrets or code.\n" + text
-        self.call("send", to=target, text=text)
+        from .agterm import peers
+        try:
+            peer = next((p for p in peers() if target in (p["id"], p["name"])), None)
+        except (OSError, ValueError, sp.SubprocessError):
+            peer = None
+        peer = peer or dict(id="", name=target)
+        if peer["id"]:
+            peer = dict(peer, name=self.selected.setdefault(peer["id"], peer["name"]))
+        else:
+            self.allowed.add(peer["name"])
+        prompt = self.narrator.begin(peer, text)
+        try:
+            self.call("send", to=peer["id"] or target, text=prompt)
+        except Exception:
+            self.narrator.finish()
+            raise
         # Replies and proactive messages arrive on the same stream, even after a target switch.
         return None
 
     def close(self):
+        self.narrator.close()
         self.stop.set()
         if self.stream:
             self.stream.terminate()

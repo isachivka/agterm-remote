@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -58,7 +59,7 @@ class PaneToggleTest {
 
     /** The screen's full argument list, so a test can vary the one thing it is about. */
     @Composable
-    private fun Screen(splitPane: Boolean, shown: Pane = Pane.Left, onTogglePane: () -> Unit = {}) {
+    private fun Screen(splitPane: Boolean, shown: Pane = Pane.Left, onTogglePane: () -> Unit = {}, onVoice: (String?) -> Unit = {}) {
         val one = session(splitPane)
         AgtermScreen(
             state = AgtermUiState.Sessions(listOf(one), watching = one, screen = "$ ls\nfile"),
@@ -69,8 +70,19 @@ class PaneToggleTest {
             onOpenTyping = {}, onCloseTyping = {}, onDraftChange = {}, onSendText = {}, onSendKey = {},
             onPickFile = {}, onDisconnect = {}, onPair = {}, onOpenSettings = {},
             paneShown = shown,
+            onVoice = onVoice,
             onTogglePane = onTogglePane,
         )
+    }
+
+    @Test
+    fun voiceShortcutTargetsOpenSessionEvenFromRightPane() {
+        var requested: String? = null
+        compose.setContent {
+            AppTheme { Screen(true, Pane.Right, onVoice = { requested = it }) }
+        }
+        compose.onNodeWithContentDescription("Open voice for this session").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(session(true).id, requested) }
     }
 
     private fun screen(splitPane: Boolean, onTogglePane: () -> Unit = {}, shown: Pane = Pane.Left) {

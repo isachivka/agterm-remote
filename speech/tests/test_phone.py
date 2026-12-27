@@ -21,7 +21,6 @@ class PhoneTests(unittest.TestCase):
         self.phone.peer.ask.assert_not_called()
         self.assertTrue(self.phone.handle(self.request)["ok"])
         self.phone.peer.ask.assert_called_once_with(["current"], "Hello", 5)
-        self.assertEqual(self.phone.peer.allowed, {"Agent"})
 
     @patch("voice.phone.recognize", return_value="")
     def test_silence_and_short_presses_are_never_sent(self, recognize):

@@ -35,6 +35,7 @@ import dev.isachivka.agtermremote.R
  * last caller is deleted fails that test rather than quietly riding along.
  */
 object AppIcons {
+    @DrawableRes val Microphone = R.drawable.ic_microphone
 
     // Navigation and chrome. `Tune` is the way into Settings from the terminal's header.
     @DrawableRes val HeadsetVoice = R.drawable.ic_headset_voice
@@ -130,6 +131,7 @@ object AppIcons {
      * silently did not draw seven of the icons a reviewer was looking for.
      */
     val all: List<Pair<String, Int>> = listOf(
+        "microphone" to Microphone,
         "headset_voice" to HeadsetVoice,
         "arrow_back" to ArrowBack,
         "expand_more" to ExpandMore,
