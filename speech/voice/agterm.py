@@ -76,7 +76,7 @@ def resolve(tab, left, live, leader, parents, agents, bindings):
 
 def catalog(profile):
     live = {p["id"]: p for p in peers() if p.get("live") and p["harness"] != "codex-hooked"
-            and p.get("tags", {}).get("role") != "voice"}
+            and p.get("tags", {}).get("role") not in ("voice", "agterm-audio")}
     parents, agents = process_index()
     try:
         entries = ctl("zmx", "list")["zmx"]["entries"]
@@ -117,13 +117,13 @@ class AgtermMailbox(Mailbox):
         self.profile = Path(options["profile"])
         super().__init__(dict(options, addresses=[]), notify)
         try:
-            self.allowed.add(destination(self.profile)["name"])
+            selected = destination(self.profile)
+            self.selected[selected["peer"]] = selected["name"]
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
 
     def ask(self, address, text, timeout):
         selected = destination(self.profile)
-        self.allowed.add(selected["name"])
         return super().ask([selected["peer"]], text, timeout)
 
 

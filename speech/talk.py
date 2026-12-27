@@ -174,6 +174,8 @@ def main():
                     print(f"[{state}]", flush=True)
                 if not notices.empty():
                     sender, note = notices.get()
+                    if getattr(note, "cancelled", False):
+                        continue
                     dialog.pending = None
                     announcements.announce(sender, note, say)
                     continue

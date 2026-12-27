@@ -1,6 +1,6 @@
 # Voice in Agterm Remote
 
-Open **Voice** in the Android session list. Pick a session, enable the microphone, then hold **Hold to talk** and release to send. Stay on this screen to listen. Backgrounding the app cancels a touchscreen recording. The screen stays awake while visible. The phone remembers its own selection. On the Mac, use **Voice → Session** and **Turn On Mac Mic** for independent local speech. Changing the phone's target never changes the Mac's selection.
+Tap the microphone beside the keyboard to open Voice for the current session’s left pane. If it is unavailable, refresh or choose another session. Opening **Voice** from the session list still uses your last manual selection. Enable the microphone, then hold **Hold to talk** and release to send. Stay on this screen to listen. Backgrounding the app cancels a touchscreen recording. The screen stays awake while visible. The phone remembers its own selection. On the Mac, use **Voice → Session** and **Turn On Mac Mic** for independent local speech. Changing the phone's target never changes the Mac's selection.
 
 ## Headset mode on Android
 
@@ -20,7 +20,7 @@ For an emulator-only smoke test, use a disposable Android emulator with the debu
 
 1. Android uses its existing paired connection. The bridge launches the bundled Python worker on demand via private pipes. There is no voice listener or additional pairing step.
 2. `voice-list` returns only sessions with a reachable Mailbox peer in the left pane. `voice-send` carries the selected tab ID, peer ID and mono signed 16-bit PCM at 16 kHz, between 0.25 and 120 seconds. The Mac checks the mapping again after transcription. A replaced peer or empty transcript stops delivery.
-3. The worker registers its own virtual Mailbox session. Local Parakeet transcribes the recording. Mailbox routes the text to the existing agent, which retains its tools and permissions. With a progress-capable Mailbox and the [voice-coordinator skill](skills/voice-coordinator/SKILL.md), plans, timed updates and the final reply all use that return address.
+3. The worker registers its own virtual Mailbox session. Local Parakeet transcribes the recording. Mailbox routes the text to the existing agent, which retains its tools and permissions. Mailbox carries the request and automatic final reply. Install the [voice-coordinator skill](skills/voice-coordinator/SKILL.md) for each harness to request a brief plan and public milestones.
 4. The TTS adapter writes a WAV to a temporary file. The phone polls with `voice-poll` and acknowledges the last clip after playback. The queue belongs to the paired identity and lives in memory. Restarting the bridge drops pending audio. An interrupted send is never retried automatically.
 
 ## Mac prerequisites
@@ -40,3 +40,13 @@ For phone playback, configure a TTS command that accepts text on stdin and suppo
 ## Verification
 
 Run `python3 -m unittest` from speech. Set `VOICE_TEST_MAILBOX=1` to include synthetic Mailbox clients. Run `go test ./...` in bridge, `swift test` in mac and `./gradlew assembleDebug testDebugUnitTest lintDebug assembleDebugAndroidTest` at the repository root. VoiceRoundTripTest requires an explicitly selected emulator fixture, a private PCM sample and an isolated paired bridge with a synthetic recipient. It skips normal installations.
+
+## Spoken progress
+
+Agterm watches new public assistant messages in the selected Claude Code or Codex session, starting at a unique voice marker. It speaks the initial short plan directly. Claude text is eligible once a tool follows it. A missing session log leaves final replies working.
+
+To enable milestone summaries, set `narrator = "codex-luna"` under `[transports.mailbox]` in the active Mac TOML file. This opts into sending filtered text to OpenAI even for Claude turns. Install the Codex CLI and sign in with ChatGPT. Every 30 seconds at most, the worker sends the task, up to three prior lines and up to five new public updates to GPT-6 Luna in a temporary subscription session. Silence, repeated information and failed requests produce no announcement. The final reply cancels queued progress before playback handoff. Audio already handed to a player may finish.
+
+## Optional local Alisa voice
+
+For Russian synthesis, run [Pulsar TTS/STT](https://github.com/vevsvevs/pulsar-tts-stt) on the paired Mac. Use native 22,050 Hz mode and map the Wyoming port with `-p 127.0.0.1:19202:10200`. Keep STT disabled to retain your existing recognizer. The adapter was tested with Pulsar 1.0.1. Set the top-level TTS command in the active Mac profile to `["/opt/homebrew/bin/python3", "-m", "voice.alisa"]`. The adapter uses the optional pronunciation dictionary and falls back to the existing Silero adapter on connection failure or for English. Configure that adapter separately. No voice weights, containers or model downloads ship with the app.

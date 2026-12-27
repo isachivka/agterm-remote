@@ -204,7 +204,7 @@ fun AgtermScreen(
     limits: LimitsState = LimitsState(),
     /** The card's refresh button: asks the bridge past its cache. */
     onRefreshLimits: () -> Unit = {},
-    onVoice: () -> Unit = {},
+    onVoice: (String?) -> Unit = {},
 ) {
     val watching = (state as? AgtermUiState.Sessions)?.watching
     // The hierarchy, built once per state and read by the header control as well as by the list.
@@ -312,7 +312,7 @@ fun AgtermScreen(
                 }
             } else {
                 if (state is AgtermUiState.Sessions) {
-                    androidx.compose.material3.TextButton(onClick = onVoice) { Text("Voice") }
+                    androidx.compose.material3.TextButton(onClick = { onVoice(null) }) { Text("Voice") }
                 }
                 IconButton(
                     onClick = onOpenSettings,
@@ -426,6 +426,17 @@ fun AgtermScreen(
                 // changes how wide it is. The one that decides what you are looking at comes first.
                 PaneToggle(shown = paneShown, onTogglePane = onTogglePane)
                 FitWidthToggle(boxWidthDp, characterWidthMilliDp, fit, { fitDisabledReason = it }, onFitToPhone, onRestoreWindow)
+                IconButton(onClick = {
+                    keyboard?.hide()
+                    focus.clearFocus(force = true)
+                    onVoice(watching.id)
+                }) {
+                    Icon(
+                        painter = painterResource(AppIcons.Microphone),
+                        contentDescription = stringResource(R.string.session_voice),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
                 // **Typing is somewhere they go deliberately.** They are sending real commands to a
                 // real machine, so the bar stays shut until this is pressed. An input that is always
                 // focused is one a pocket can type into.

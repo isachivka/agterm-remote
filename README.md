@@ -25,7 +25,7 @@ to close it.
 
 ## Voice
 
-Open **Voice** above the Android session list for push-to-talk and spoken replies. The paired Mac runs the speech adapters. Its menu also offers an independent local microphone and session selector. See [voice setup and architecture](speech/README.md) for prerequisites.
+Tap the microphone beside the keyboard in an open Android session to talk to its left pane. You can also open **Voice** above the session list and choose a session. The paired Mac runs the speech adapters. Its menu also offers an independent local microphone and session selector. See [voice setup and architecture](speech/README.md) for prerequisites.
 
 ## agterm is a prerequisite
 

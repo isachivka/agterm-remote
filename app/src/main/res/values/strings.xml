@@ -490,4 +490,5 @@
     <string name="agterm_failure_reader_fell_behind">This app fell behind the stream and closed the connection. Nothing is wrong with your laptop.</string>
     <string name="agterm_failure_malformed">Your laptop answered with something this app did not understand.</string>
     <string name="agterm_failure_refused">Your laptop answered, but could not list your sessions.</string>
+    <string name="session_voice">Open voice for this session</string>
 </resources>

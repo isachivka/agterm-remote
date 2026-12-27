@@ -36,7 +36,8 @@ class Phone:
         self.pending = queue.Queue(32)
         self.audio = queue.Queue(5)
         self.clip = None
-        self.peer = Mailbox({"name": "voice-phone"}, self.notify)
+        options = config.get("transports", {}).get("mailbox", {})
+        self.peer = Mailbox(dict(name="voice-phone", narrator=options.get("narrator")), self.notify)
         threading.Thread(target=self.render, daemon=True).start()
 
     def sessions(self):
@@ -51,9 +52,12 @@ class Phone:
         if req["verb"] == "voice-poll":
             if self.clip and self.clip["clip"] == req.get("clip"):
                 self.clip = None
-            if not self.clip:
+            while not self.clip:
                 try:
-                    self.clip = self.audio.get_nowait()
+                    candidate = self.audio.get_nowait()
+                    note = candidate.pop("_interim", None)
+                    if not getattr(note, "cancelled", False):
+                        self.clip = candidate
                 except queue.Empty:
                     return dict(ok=True)
             return self.clip
@@ -70,18 +74,27 @@ class Phone:
                     and s["peer"] == req["peer"]), None)
         if not row:
             return dict(ok=False, error="Session changed. Refresh and choose again")
-        self.peer.allowed.add(row["name"])
         self.peer.ask([row["peer"]], text, 5)
         return dict(ok=True)
 
     def notify(self, sender, text):
-        self.pending.put((sender, text))
+        if hasattr(text, "cancelled"):
+            try:
+                self.pending.put_nowait((sender, text))
+            except queue.Full:
+                text.cancelled = True
+        else:
+            self.pending.put((sender, text))
 
     def render(self):
         last = None
         while True:
             sender, text = self.pending.get()
+            if getattr(text, "cancelled", False):
+                continue
             out = dict(ok=True, clip=secrets.token_hex(12))
+            if hasattr(text, "cancelled"):
+                out["_interim"] = text
             try:
                 label = sender != "mailbox" and sender != last
                 data = synthesize(self.tts, f"{sender}. {text}" if label else text)
@@ -90,7 +103,8 @@ class Phone:
                     last = sender
             except (OSError, ValueError, subprocess.SubprocessError):
                 out["audioError"] = True
-            self.audio.put(out)
+            if not getattr(text, "cancelled", False):
+                self.audio.put(out)
 
 
 def main():
