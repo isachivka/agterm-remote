@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/isachivka/agterm-remote/compare/v0.15.1...v0.16.0) (2026-12-27)
+
+
+### Features
+
+* add in-session voice access, spoken progress and optional Alisa synthesis ([#146](https://github.com/isachivka/agterm-remote/issues/146)) ([f3e63f1](https://github.com/isachivka/agterm-remote/commit/f3e63f1c489eb73b1a14cf95d110355e451fb70e))
+
 ## [0.15.1](https://github.com/isachivka/agterm-remote/compare/v0.15.0...v0.15.1) (2026-12-27)
 
 
