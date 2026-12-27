@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/isachivka/agterm-remote/compare/v0.15.0...v0.15.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **android:** keep headset mode paused across audio interruptions and skip stale replies ([#144](https://github.com/isachivka/agterm-remote/issues/144)) ([e74fd91](https://github.com/isachivka/agterm-remote/commit/e74fd919ca0e65cbc12a8f8d609317fb71fea397))
+
 ## [0.15.0](https://github.com/isachivka/agterm-remote/compare/v0.14.0...v0.15.0) (2026-12-26)
 
 
