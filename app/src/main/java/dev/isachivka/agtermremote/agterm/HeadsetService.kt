@@ -28,6 +28,8 @@ internal data class HeadsetState(
     val presses: Int = 0,
     val mic: MicSource = MicSource.HEADSET,
     val error: String? = null,
+    val paused: Boolean = false,
+    val missed: Boolean = false,
 )
 
 internal fun headsetAttributes(device: AudioDeviceInfo): AudioAttributes = AudioAttributes.Builder()
@@ -40,6 +42,12 @@ internal open class HeadsetService : Service() {
     companion object {
         private const val CHANNEL = "headset"
         private const val NOTIFICATION = 350
+        internal const val RESUME = "resume"
+        internal const val REPLAY = "replay"
+        fun action(context: Context, action: String) {
+            if (current.value.active) context.startService(Intent(context, HeadsetService::class.java).setAction(action))
+        }
+
         private const val STOP = "stop"
         private val current = MutableStateFlow(HeadsetState())
         val state = current.asStateFlow()
@@ -93,15 +101,69 @@ internal open class HeadsetService : Service() {
     private var stopped = false
     private var routeRequested = false
     private var focused = false
+    private var recordingJob: Job? = null
+    private var tone: Job? = null
+    private var draining = false
+    private var missed: VoiceClip? = null
+    private var replay = false
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
         .setOnAudioFocusChangeListener { change ->
-            if (change == AudioManager.AUDIOFOCUS_LOSS ||
-                change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                finish("Audio taken by another app. Restart headset mode")
+            if (!stopped && ::media.isInitialized) when (change) {
+                AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> pauseHeadset()
+                AudioManager.AUDIOFOCUS_GAIN -> if (current.value.paused) resumeHeadset(returned = true)
             }
         }.build()
+
+    private fun pauseHeadset() {
+        armed = false
+        focused = false
+        draining = true
+        replay = false
+        current.value = current.value.copy(paused = true)
+        tone?.cancel()
+        playback?.cancel()
+        recordingJob?.cancel()
+        report("Paused · another app has audio")
+    }
+
+    private fun resumeHeadset(returned: Boolean = false) {
+        if (stopped || !current.value.paused || tone?.isActive == true) return
+        if (audio.mode != AudioManager.MODE_NORMAL ||
+            (!returned && audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED)) {
+            report("Audio busy · resume when playback or call ends")
+            return
+        }
+        focused = true
+        current.value = current.value.copy(paused = false)
+        startTone()
+    }
+
+    private fun startTone() {
+        tone = scope.launch {
+            try {
+                recordingJob?.join()
+                playback?.join()
+                // Do not accept a new turn until the pre-resume queue has drained.
+                while (draining) delay(50)
+                report("Connecting headset…", true)
+                readyTone()
+                armed = true
+                report("Ready · press once to record")
+            } catch (e: CancellationException) {
+                if (isActive) finish("Headset audio unavailable")
+            } catch (_: Exception) {
+                finish("Headset audio unavailable")
+            }
+        }
+    }
+
+    private fun rememberMissed(clip: VoiceClip?) {
+        missed = clip
+        current.value = current.value.copy(missed = clip != null)
+    }
 
     protected open fun openLink(): BridgeConnection? = connect(this)
     protected open fun accepts(type: Int) =
@@ -165,6 +227,12 @@ internal open class HeadsetService : Service() {
             finish()
             return START_NOT_STICKY
         }
+        if (intent.action == RESUME || intent.action == REPLAY) {
+            if (!::media.isInitialized) stopSelf()
+            else if (intent.action == RESUME) resumeHeadset()
+            else if (armed && held == null && !sending && missed != null) replay = true
+            return START_NOT_STICKY
+        }
         if (::media.isInitialized) return START_NOT_STICKY
         destination = VoiceTarget(intent.getStringExtra("session").orEmpty(),
             intent.getStringExtra("peer").orEmpty(), "", intent.getStringExtra("title").orEmpty())
@@ -195,10 +263,7 @@ internal open class HeadsetService : Service() {
                         return@launch
                     }
                     media.isActive = true
-                    report("Connecting headset…", true)
-                    readyTone()
-                    armed = true
-                    report("Ready · press once to record")
+                    startTone()
                     listen()
                 } catch (e: CancellationException) {
                     if (isActive) finish("Headset audio unavailable")
@@ -325,7 +390,8 @@ internal open class HeadsetService : Service() {
         wake.acquire(10 * 60_000L)
         val speaking = playback
         speaking?.cancel()
-        scope.launch {
+        replay = false
+        recordingJob = scope.launch {
             try {
                 speaking?.join()
                 report("Starting microphone…")
@@ -351,7 +417,7 @@ internal open class HeadsetService : Service() {
                 }
                 val data = capture(gate, input, voice) {
                     scope.launch started@{
-                        if (held !== gate || !gate.get()) return@started
+                        if (!armed || held !== gate || !gate.get()) return@started
                         confirmed = true
                         report("Recording · press again to send")
                         cue(ToneGenerator.TONE_PROP_BEEP)
@@ -406,9 +472,27 @@ internal open class HeadsetService : Service() {
 
     private suspend fun listen() {
         while (currentCoroutineContext().isActive) {
-            if (held == null && !sending) {
-                val clip = io.withLock { withContext(Dispatchers.IO) { link.pollVoice(ack) } }
+            if ((armed || draining) && held == null && !sending) {
+                // Keep acknowledging the bridge during focus loss. Drain through
+                // the first empty poll, even if focus returns mid-request.
+                val saved = if (replay && armed && !draining) missed else null
+                val clip = saved ?: io.withLock { withContext(Dispatchers.IO) { link.pollVoice(ack) } }
+                if (draining) {
+                    if (clip == null) draining = !focused
+                    else {
+                        ack = clip.id
+                        rememberMissed(clip)
+                        continue
+                    }
+                } else if (!armed) {
+                    delay(100)
+                    continue
+                }
                 if (clip != null && held == null && !sending) {
+                    if (saved != null) {
+                        replay = false
+                        rememberMissed(null)
+                    }
                     val job = scope.launch {
                         report("Preparing reply…")
                         try {
@@ -425,7 +509,8 @@ internal open class HeadsetService : Service() {
                             cue(ToneGenerator.TONE_PROP_NACK)
                         } finally {
                             releaseRoute()
-                            ack = clip.id
+                            if (current.value.paused) rememberMissed(clip)
+                            if (saved == null) ack = clip.id
                         }
                     }
                     playback = job
@@ -451,7 +536,7 @@ internal open class HeadsetService : Service() {
         if (::media.isInitialized) media.release()
         if (::output.isInitialized) audio.unregisterAudioDeviceCallback(devices)
         releaseRoute()
-        if (focused) audio.abandonAudioFocusRequest(focus)
+        audio.abandonAudioFocusRequest(focus)
         if (wake.isHeld) wake.release()
         link.close()
         super.onDestroy()
