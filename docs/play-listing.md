@@ -98,7 +98,8 @@ strangers could reach one another.
 
 That answer is the whole section, and it is true in the strict sense Google means: data leaves the
 device only to the computer the person paired with, which is theirs, and the author operates nothing
-that could receive it. Nothing is collected, nothing is shared, and there is no account.
+that could receive it. A web page the person opens from that computer is loaded in a WebView, which
+Google does not count as collection by the app. Nothing is collected, nothing is shared, and there is no account.
 
 The two follow-up questions Google asks anyway:
 

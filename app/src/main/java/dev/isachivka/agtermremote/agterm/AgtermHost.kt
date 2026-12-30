@@ -14,9 +14,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -27,6 +31,9 @@ import dev.isachivka.agtermremote.pages.PaneScreen
 import dev.isachivka.agtermremote.pages.PaneVisitViewModel
 import dev.isachivka.agtermremote.pairing.PairedLaptop
 import dev.isachivka.agtermremote.pairing.PhoneIdentity
+
+/** How old the labels of pages over an open session may be. */
+private const val LABELS_MS = 10_000L
 
 /**
  * Assembles the module: the paired profile, the phone's own key, the connection, the screen.
@@ -147,7 +154,7 @@ fun AgtermHost(
     }
 
     val visits: PaneVisitViewModel = viewModel(
-        factory = viewModelFactory { initializer { context.applicationContext.let { app -> PaneVisitViewModel { connect(app) } } } },
+        factory = viewModelFactory { initializer { context.applicationContext.let { app -> PaneVisitViewModel(app) { connect(app) } } } },
     )
     LifecycleStartEffect(visits) {
         visits.visible()
@@ -157,6 +164,7 @@ fun AgtermHost(
     visits.visit?.let { visit ->
         PaneScreen(
             visit = visit,
+            live = checkNotNull(visits.live),
             onClose = {
                 visits.close()
                 // The label of a page that is over must not stay on its row.
@@ -166,6 +174,18 @@ fun AgtermHost(
             modifier = modifier,
         )
         return
+    }
+
+    // A page may open or close on the Mac while its session is on the screen, and the screen's own poll does not say so.
+    val watched = (state as? AgtermUiState.Sessions)?.watching?.id
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(watched, owner) {
+        if (watched != null) owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(LABELS_MS)
+                sessions.refreshPages().join()
+            }
+        }
     }
 
     AgtermScreen(

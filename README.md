@@ -15,6 +15,10 @@ Two programs that put a Mac's agterm sessions on an Android phone:
 - an **Android app**, which shows the same sessions and workspaces, scrollback, typing, resizing and
   pane splits.
 
+A review or a page open over a session (`agtermctl review open`, `session overlay open --html`, `--url`,
+`--markdown`, `--text`, `--image`) can be opened and answered on the phone too, with agterm 0.50.0 or later. What such a
+page may do there is in [SECURITY.md](SECURITY.md).
+
 Pairing is one QR code shown by the Mac app and scanned by the phone. After that the two hold each
 other's keys and talk over a mutually authenticated TLS connection.
 

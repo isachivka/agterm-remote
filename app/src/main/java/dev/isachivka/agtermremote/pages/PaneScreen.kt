@@ -36,15 +36,19 @@ import dev.isachivka.agtermremote.agterm.copyFor
 import dev.isachivka.agtermremote.pages.review.ReviewExit
 import dev.isachivka.agtermremote.pages.review.ReviewPane
 import dev.isachivka.agtermremote.pages.review.ReviewScreen
+import dev.isachivka.agtermremote.pages.review.pageColors
+import dev.isachivka.agtermremote.pages.web.LivePages
+import dev.isachivka.agtermremote.pages.web.PageSource
+import dev.isachivka.agtermremote.pages.web.PageWeb
 
 /**
- * One pane of the Mac on this phone: its review, and the questions asked of that pane meanwhile.
+ * One pane of the Mac on this phone: its page, and the questions asked of that pane meanwhile.
  *
- * **Leaving gives the pane back and ends nothing.** Ending a review is a button of its own, because a command
- * on the Mac is waiting for the answer.
+ * **Leaving gives the pane back and ends nothing.** Ending a page is a button of its own, because a command
+ * on the Mac may be waiting for the answer.
  */
 @Composable
-fun PaneScreen(visit: PaneVisit, onClose: () -> Unit, onAgain: () -> Unit, modifier: Modifier = Modifier) {
+fun PaneScreen(visit: PaneVisit, live: LivePages, onClose: () -> Unit, onAgain: () -> Unit, modifier: Modifier = Modifier) {
     val state by visit.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var screen by remember(visit) { mutableStateOf<ReviewScreen?>(null) }
@@ -52,9 +56,14 @@ fun PaneScreen(visit: PaneVisit, onClose: () -> Unit, onAgain: () -> Unit, modif
     BackHandler(onBack = onClose)
 
     val over = state.over
-    if (over is VisitEnd.Done) {
+    if (over is VisitEnd.Done || over is VisitEnd.Closed) {
         LaunchedEffect(visit) {
-            if (over.exit == ReviewExit.SUBMIT) Toast.makeText(context, R.string.pane_review_sent, Toast.LENGTH_LONG).show()
+            val sent = when {
+                over is VisitEnd.Done && over.exit == ReviewExit.SUBMIT -> R.string.pane_review_sent
+                over is VisitEnd.Closed && over.answered -> R.string.pane_answer_sent
+                else -> null
+            }
+            sent?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
             onClose()
         }
         return
@@ -66,23 +75,36 @@ fun PaneScreen(visit: PaneVisit, onClose: () -> Unit, onAgain: () -> Unit, modif
     }
 
     val page = state.pages.lastOrNull { !it.hidden }
+    val colors = pageColors(page?.spec?.backgroundColor)
+    val web = page?.takeIf { it.spec != null && it.spec.source !is PageSource.Other }
+        ?.let { p -> remember(live, p.offered.id, p.offered.offer) { live.of(p, colors) } }
     Column(modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                page?.title.orEmpty(),
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // A page writes its own title, so a link's says under it whose site this really is.
+            val site = web?.site
+            val heading = web?.heading ?: site ?: page?.title.orEmpty()
+            Column(Modifier.weight(1f)) {
+                Text(heading, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (site != null && site != heading) Text(
+                    site,
+                    Modifier.testTag(TAG_PANE_SITE),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                )
+            }
             if (page?.review != null) {
                 // The page asks again when there is something to lose.
                 TextButton(onClick = { screen?.cancel() }, Modifier.testTag(TAG_PANE_CANCEL), enabled = screen?.canCancel == true) {
                     Text(stringResource(R.string.pane_cancel_review))
                 }
+            }
+            if (page != null && page.review == null) {
+                TextButton(onClick = { visit.dismiss(page.offered) }, Modifier.testTag(TAG_PANE_CLOSE)) { Text(stringResource(R.string.pane_close_page)) }
             }
             TextButton(onClick = onClose, Modifier.testTag(TAG_PANE_RETURN)) { Text(stringResource(R.string.pane_return)) }
         }
@@ -98,7 +120,8 @@ fun PaneScreen(visit: PaneVisit, onClose: () -> Unit, onAgain: () -> Unit, modif
                     modifier = Modifier.weight(1f),
                 )
             }
-            page != null -> Centred(R.string.pane_not_a_review)
+            page != null && web != null -> key(web) { PageWeb(web, colors, Modifier.weight(1f)) }
+            page != null -> Centred(R.string.pane_cannot_draw)
             state.pages.isNotEmpty() -> Centred(R.string.pane_hidden) {
                 Button(onClick = { visit.show(state.pages.last().offered) }, Modifier.padding(top = 16.dp)) {
                     Text(stringResource(R.string.pane_show))
@@ -141,7 +164,7 @@ private fun Message(words: String, onClose: () -> Unit, onAgain: (() -> Unit)?, 
 private fun wordsFor(over: VisitEnd): String = when (over) {
     is VisitEnd.Ended -> stringResource(wordsOf(over.why))
     // The caller closes the screen instead.
-    is VisitEnd.Done -> ""
+    is VisitEnd.Done, is VisitEnd.Closed -> ""
     VisitEnd.Unconfirmed -> stringResource(R.string.pane_unconfirmed)
     is VisitEnd.Unreachable -> stringResource(copyFor(over.failure))
     // An empty reason is a bridge that said no and nothing else.
@@ -181,12 +204,14 @@ fun MissedNotice(missed: List<Int>, onRead: () -> Unit) {
 /** Whether taking the pane once more can show something. */
 internal fun canComeBack(over: VisitEnd): Boolean = when (over) {
     is VisitEnd.Ended -> over.why !in setOf(ViewEnd.Session, ViewEnd.Unsupported, ViewEnd.Empty)
-    is VisitEnd.Done -> false
+    is VisitEnd.Done, is VisitEnd.Closed -> false
     VisitEnd.Unconfirmed, is VisitEnd.Unreachable, is VisitEnd.Refused -> true
 }
 
 const val TAG_PANE_RETURN = "pane-return"
 const val TAG_PANE_CANCEL = "pane-cancel"
+const val TAG_PANE_CLOSE = "pane-close"
+const val TAG_PANE_SITE = "pane-site"
 const val TAG_PANE_WAITING = "pane-waiting"
 const val TAG_PANE_OVER = "pane-over"
 const val TAG_PANE_AGAIN = "pane-again"

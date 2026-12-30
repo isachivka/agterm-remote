@@ -9,4 +9,5 @@
     <exclude domain="file" path="datastore" />
     <exclude domain="file" path="pairing" />
     <exclude domain="file" path="asked-for-camera" />
+    <exclude domain="root" path="app_webview" />
 </full-backup-content>

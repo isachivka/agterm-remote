@@ -8,10 +8,11 @@ import dev.isachivka.agtermremote.pages.review.ReviewExit
 import dev.isachivka.agtermremote.pages.review.ReviewFailure
 import dev.isachivka.agtermremote.pages.review.ReviewLines
 import dev.isachivka.agtermremote.pages.review.ReviewView
+import dev.isachivka.agtermremote.pages.web.PageSource
 import dev.isachivka.agtermremote.wire.WireFailure
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -32,12 +33,19 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 
 /** A visit from the tap to the pane being back, with the test in the place of the bridge and of agterm behind it. */
 class PaneVisitTest {
 
     private val executor = Executors.newSingleThreadExecutor()
-    private val main = executor.asCoroutineDispatcher()
+
+    /** Runs at once what is launched from its own thread, as the app's own `Dispatchers.Main.immediate` does. */
+    private val main = object : CoroutineDispatcher() {
+        private val mine = executor.submit<Thread> { Thread.currentThread() }.get()
+        override fun isDispatchNeeded(context: CoroutineContext) = Thread.currentThread() != mine
+        override fun dispatch(context: CoroutineContext, block: Runnable) = executor.execute(block)
+    }
     private val scope = CoroutineScope(SupervisorJob() + main)
     private val bridge = FakeBridge()
     private val second = ReviewAnchor(lines = ReviewLines(2, 2))
@@ -131,7 +139,7 @@ class PaneVisitTest {
         runBlocking(main) { assertNull(first.exit(ReviewExit.SUBMIT)) }
         visit.until { s -> s.pages.map { it.offered.id } == listOf("Q") }
         bridge.drop()
-        assertTrue(visit.until { it.over != null }.over is VisitEnd.Unreachable)
+        assertEquals(VisitEnd.Unreachable(WireFailure.CannotReach), visit.until { it.over != null }.over)
     }
 
     @Test
@@ -191,11 +199,104 @@ class PaneVisitTest {
 
     @Test
     fun `a page this build cannot draw stays open and is named`() {
-        bridge.source = """{"file":{"path":"/tmp/a.html"}}"""
+        bridge.source = """{"hologram":{"path":"/tmp/a.holo"}}"""
         val page = visit().until { it.pages.isNotEmpty() }.pages.single()
         assertNull(page.review)
+        assertEquals(PageSource.Other("hologram"), page.spec!!.source)
         assertEquals("a.html", page.title)
         assertTrue(bridge.heard.none { it.optString("kind") in setOf("page.rejected", "page.closed") })
+    }
+
+    private val submit = """{"cmd":"session.overlay.submit","args":{"value":"yes"}}"""
+
+    private fun PaneVisit.html(): VisitPage = until { it.pages.isNotEmpty() }.pages.single()
+
+    @Test
+    fun `a page that sent its answer ends the visit as answered, though its close comes first`() {
+        bridge.source = """{"file":{"path":"/tmp/a.html"}}"""
+        val visit = visit()
+        val page = visit.html()
+        bridge.onReview = { _, _ ->
+            bridge.say("""{"type":"present","kind":"page.close","body":{"page":"P"}}""")
+            bridge.reply("""{"ok":true}""")
+        }
+        runCatching { visit.request(page, submit) }
+        assertEquals(VisitEnd.Closed(answered = true), visit.until { it.over != null }.over)
+        assertEquals(listOf(submit), bridge.requests.toList())
+        assertEquals("return", bridge.heard.last().getString("type"))
+    }
+
+    @Test
+    fun `an answer agterm refused leaves the page open, and closing it on the Mac later is not an answer`() {
+        bridge.source = """{"file":{"path":"/tmp/a.html"}}"""
+        val visit = visit()
+        val page = visit.html()
+        bridge.onReview = { _, _ -> bridge.reply("""{"ok":false,"error":"no"}""") }
+        assertTrue("no" in visit.request(page, submit))
+        runBlocking(main) { assertEquals(1, visit.state.value.pages.size) }
+        bridge.say("""{"type":"present","kind":"page.close","body":{"page":"P"}}""")
+        bridge.say("""{"type":"end","reason":"empty"}""")
+        assertEquals(VisitEnd.Ended(ViewEnd.Empty), visit.until { it.over != null }.over)
+    }
+
+    @Test
+    fun `an answer in flight when the connection goes is not known to have arrived`() {
+        bridge.source = """{"file":{"path":"/tmp/a.html"}}"""
+        val visit = visit()
+        val page = visit.html()
+        bridge.onReview = { _, _ -> bridge.drop() }
+        assertTrue(runCatching { visit.request(page, submit) }.isFailure)
+        assertEquals(VisitEnd.Unconfirmed, visit.until { it.over != null }.over)
+    }
+
+    @Test
+    fun `an answer given to another session does not end this page`() {
+        bridge.source = """{"file":{"path":"/tmp/a.html"}}"""
+        val visit = visit()
+        val page = visit.html()
+        bridge.onReview = { _, _ -> bridge.reply("""{"ok":true}""") }
+        visit.request(page, """{"cmd":"session.overlay.submit","target":"OTHER","args":{"value":"yes"}}""")
+        bridge.say("""{"type":"present","kind":"page.close","body":{"page":"P"}}""")
+        bridge.say("""{"type":"end","reason":"empty"}""")
+        assertEquals(VisitEnd.Ended(ViewEnd.Empty), visit.until { it.over != null }.over)
+    }
+
+    @Test
+    fun `one page answered does not hide that another one was given back`() {
+        bridge.source = """{"file":{"path":"/tmp/a.html"}}"""
+        val visit = visit()
+        val page = visit.html()
+        bridge.offer(1, page = "Q")
+        visit.until { it.pages.size == 2 }
+        bridge.onReview = { _, _ -> bridge.reply("""{"ok":true}"""); bridge.say("""{"type":"present","kind":"page.close","body":{"page":"P"}}""") }
+        visit.request(page, submit)
+        visit.until { it.pages.size == 1 }
+        runBlocking(main) { visit.leave() }
+        assertEquals(VisitEnd.Ended(ViewEnd.Returned), visit.until { it.over != null }.over)
+    }
+
+    @Test
+    fun `a page closed here is closed on the Mac before the pane goes back`() {
+        bridge.source = """{"url":{"_0":"https://example.com/"}}"""
+        val visit = visit()
+        val page = visit.html()
+        assertNull("a link has no channel", page.client)
+        runBlocking(main) { visit.dismiss(page.offered) }
+        assertEquals(VisitEnd.Closed(answered = false), visit.until { it.over != null }.over)
+        assertEquals(listOf("page.closed", "return"), bridge.heard.takeLast(2).map { it.optString("kind").ifEmpty { it.getString("type") } })
+    }
+
+    @Test
+    fun `the Mac's reload and history reach the page, and are told as done`() {
+        bridge.source = """{"file":{"path":"/tmp/a.html"}}"""
+        val visit = visit()
+        val asked = CopyOnWriteArrayList<String>()
+        visit.onCommand = { _, action -> asked += action }
+        visit.html()
+        bridge.say("""{"type":"present","kind":"page.command","body":{"page":"P","seq":1,"action":"reloadCurrent"}}""")
+        bridge.say("""{"type":"present","kind":"page.command","body":{"page":"P","seq":2,"action":"back"}}""")
+        until { bridge.heard.any { it.optString("kind") == "page.state" && it.getJSONObject("body").getInt("appliedSeq") == 2 } }
+        assertEquals(listOf("reloadCurrent", "back"), asked.toList())
     }
 
     @Test
@@ -226,6 +327,9 @@ class PaneVisitTest {
         @Volatile var onReview: (String, () -> Unit) -> Unit = { _, answer -> answer() }
         private var revision = 0
         private var refusing: (String) -> Unit = {}
+        /** Answers the request [onReview] is looking at with agterm's own reply. */
+        @Volatile var reply: (String) -> Unit = {}
+            private set
         /** The answer to the request [onReview] is looking at: no, in agterm's words. */
         fun refuse(why: String) = refusing(why)
 
@@ -276,9 +380,10 @@ class PaneVisitTest {
                 back("""{"id":$id,"kind":"end"}""")
                 return
             }
-            val request = String(Base64.getDecoder().decode(f.getString("data")))
+            val request = if (f.getString("kind") == "bridge") f.getString("request") else String(Base64.getDecoder().decode(f.getString("data")))
             requests += request
             refusing = { why -> back(JSONObject().put("id", id).put("kind", "reply").put("response", """{"failed":{"_0":{"refused":{"_0":"$why"}}}}""").toString()) }
+            reply = { text -> back(JSONObject().put("id", id).put("kind", "reply").put("response", text).toString()) }
             onReview(request) {
                 if (request.startsWith("{\"edit\"")) revision++
                 back(JSONObject().put("id", id).put("kind", "reply").put("response", """{"done":{"revision":$revision}}""").toString())

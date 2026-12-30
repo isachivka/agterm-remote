@@ -71,6 +71,18 @@ be taken by applying the upstream difference.
   buttons, the lost connection and the end of a review belong to `pages/PaneScreen.kt`, which is not borrowed;
   the page's canvas is painted in the page's own background.
 
+### agdroid: HTML pages
+
+- Here: `app/src/main/java/dev/isachivka/agtermremote/pages/web/`, without `LivePages.kt`, which is not borrowed
+- There, under `app/src/main/java/dev/agdroid/`: `PageBridge.kt` from `core/PageBridge.kt`; `PageSpec.kt` from
+  `core/Pages.kt` (`PageSource`, `PresentationPage`, `PageRules`); `MarkdownDocument.kt` from `core/MarkdownPage.kt`
+  and, for `PlainPages`, `ui/PageScreen.kt`; `LivePage.kt` and `PageWeb.kt` from `ui/PageScreen.kt`;
+  `PageProfiles.kt` from `ui/PageProfiles.kt`
+- Changed: comments rewritten in English; the web view belongs to the visit and not to the screen, so it survives a
+  rotation; PDF, a text's search and log, `localhost` pages and offline documents are left out; the history buttons are
+  a row under the page; the site in the bar is the one on the screen even after a refused navigation; without WebView
+  profiles all cookies are erased with the page.
+
 ## agterm
 
 <https://github.com/umputun/agterm>, MIT, Copyright (c) 2026 Umputun. The licence text is in
@@ -81,9 +93,9 @@ be taken by applying the upstream difference.
 Taken from agdroid at the commit above, which took them from agterm. Compared with agterm at commit
 `42767018`.
 
-- Here: `app/src/main/assets/review/` and `app/src/main/assets/markdown/page.css`
-- There: `agterm/Resources/review/` and `agterm/Resources/markdown/page.css`; in agdroid,
-  `app/src/main/assets/review/` and `app/src/main/assets/markdown/page.css`
+- Here: `app/src/main/assets/review/`, `app/src/main/assets/markdown/page.css` and `markdown/render.js`
+- There: `agterm/Resources/review/` and the same two files in `agterm/Resources/markdown/`; in agdroid,
+  `app/src/main/assets/review/` and `app/src/main/assets/markdown/`
 - Not changed by agdroid: `review/document.js`, `review/review.css`, `markdown/page.css`
 - Changed by agdroid: `review/shared.js` sends messages to `agdroidReview`, passes its strings through `t()`,
   takes Ctrl for commands and adds `agdroidLoad`; `review/render.js` passes its strings through `t()` and opens

@@ -44,7 +44,7 @@ class BackupRulesTest {
         File("app/src/main/res/xml/$name"),
     ).firstOrNull { it.exists() } ?: error("cannot find $name from ${File(".").absolutePath}")
 
-    private val required = listOf("datastore", PairedLaptop.DIRECTORY, AskedForCamera.FILE)
+    private val required = listOf("datastore", PairedLaptop.DIRECTORY, AskedForCamera.FILE, "app_webview")
 
     /** Every `path` attribute under the given element, so a rule in the wrong section is not counted. */
     private fun excluded(file: File, section: String?): List<String> {

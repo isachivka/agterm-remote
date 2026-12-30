@@ -34,12 +34,12 @@ What the design is meant to withstand, and what it is not:
 | A stolen phone | Holds a hardware-backed key it cannot export; the owner unpairs from the Mac |
 | A stolen laptop | Holds everything. Out of scope, as it is for any terminal on that machine |
 
-### What a page may do once pages are on
+### What a page may do
 
-The bridge can hand the reviews and HTML pages open in agterm to a paired phone. That is off unless the
-bridge is started with `-pages`, and nothing in the released apps starts it that way yet.
+The bridge hands the reviews and pages open in agterm to a paired phone when the owner opens them there.
+The Mac app starts the bridge with `-pages`; without that flag the bridge carries none.
 
-While it is on, a page agterm hands over keeps the powers it has on the Mac. An HTML page can ask agterm
+A page agterm hands over keeps the powers it has on the Mac. An HTML page can ask agterm
 to create sessions and type into them, and a page opened with `--js` can do so without a tap. That is
 wider than the bridge's own closed list of verbs, and it is deliberate: the page is the same page, from
 the same person. What the bridge holds is that such a request is passed on only for a page agterm is
@@ -47,6 +47,20 @@ handing to that phone at that moment, over the pinned connection. The phone neve
 that claims a page, and agterm applies its own limits to what a page may ask. A page stays open for as
 long as the phone shows it, so the pairing is checked for all of that time: unpairing a phone ends the
 page it has within seconds.
+
+On the phone a page is drawn by the system's WebView, and what it may do there depends on where it came from:
+
+- An HTML file reaches agterm only from its main frame. Frames inside it are refused. Another HTML file it links
+  to, inside the folder agterm lets it read, has the same way to agterm, as on the Mac. Without `--js` a
+  content security policy lets nothing run but this app's own script behind the page's buttons.
+- A link opened with `--url` is loaded by the phone itself, from the internet, and has no way to agterm. It
+  stays on the server it was opened with unless it was opened with `--browse`, and the bar names the site.
+- Markdown, text and pictures load nothing from a network. Their contents never become markup or script.
+- No page can read the phone's files, choose a file, or use the camera, the microphone or the location.
+- A link that leads out of a page opens in the browser, after a question.
+- Cookies and stored data belong to one page and are erased with it, or when the next page is opened if the app
+  was killed meanwhile. Pages opened with `--persistent` share a store that stays until the app's data is cleared.
+  This takes an Android System WebView with profiles; an older one has one store, erased with every page.
 
 ### A stolen laptop is explicitly out of scope
 
