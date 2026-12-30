@@ -269,11 +269,80 @@ func TestTheViewEndsWhenTheOwnerTakesThePane(t *testing.T) {
 	r.led(t)
 	serve := r.offer(t)
 	close(r.lead.lost)
+	// agterm asks for the text typed last before it takes the page, and the phone must get to answer,
+	// after the page was closed as well as before.
+	serve.send(t, `{"id":0,"kind":"review.push","push":"flush"}`)
+	if m := r.phone.next(t); m["type"] != "serve" || !strings.Contains(toJSON(m), "flush") {
+		t.Fatalf("the phone got %v, want agterm's request for the last text", m)
+	}
+	r.present.send(t, `{"gen":7,"rev":2,"kind":"page.close","page":{"page":"P"}}`)
+	if m := r.phone.next(t); m["kind"] != "page.close" {
+		t.Fatalf("the phone got %v", m)
+	}
+	r.phone.send(t, `{"type":"serve","page":"P","offer":3,"body":{"id":5,"kind":"resource","path":"state"}}`)
+	r.phone.send(t, `{"type":"serve","page":"P","offer":3,"body":{"id":6,"kind":"review","data":"bGFzdA=="}}`)
+	if f := serve.next(t); f["id"] != float64(6) {
+		t.Fatalf("agterm got %v, want the last text and nothing else for a closed page", f)
+	}
+	serve.conn.Close()
 	if m := r.phone.next(t); m["type"] != "end" || m["reason"] != EndTaken {
 		t.Fatalf("the phone got %v", m)
 	}
 	r.awaitEnd(t, EndTaken)
-	serve.awaitClosed(t)
+}
+
+func TestAViewWithNothingToShowGivesThePaneBack(t *testing.T) {
+	old := emptyLimit
+	emptyLimit = 100 * time.Millisecond
+	defer func() { emptyLimit = old }()
+	r := start(t, allKinds)
+	r.led(t)
+	if m := r.phone.next(t); m["reason"] != EndEmpty {
+		t.Fatalf("the phone got %v", m)
+	}
+	r.awaitEnd(t, EndEmpty)
+}
+
+func TestAnEndedSessionIsSaidSoWhateverThePhoneDeclared(t *testing.T) {
+	r := start(t, allKinds)
+	r.led(t)
+	r.present.send(t, `{"gen":7,"rev":1,"kind":"ended"}`)
+	r.awaitEnd(t, EndSession)
+}
+
+// A phone that stops reading must not stop anybody reading agterm for as long as agterm waits.
+func TestAFullOutboxGivesUpBeforeAgtermDoes(t *testing.T) {
+	o := newOutbox()
+	if err := o.put(make([]byte, outboxBytes)); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	if err := o.put([]byte("x")); err != errSlow {
+		t.Fatalf("got %v, want errSlow", err)
+	}
+	if took := time.Since(began); took >= 5*time.Second {
+		t.Fatalf("gave up after %v, later than agterm", took)
+	}
+	waiting := make(chan error, 1)
+	go func() { waiting <- o.put([]byte("x")) }()
+	if _, ok := o.take(func() {}); !ok {
+		t.Fatal("nothing to take")
+	}
+	if err := <-waiting; err != nil {
+		t.Fatalf("room was made and the line refused: %v", err)
+	}
+	o.finish([]byte("last"), func() {})
+	if err := o.put([]byte("late")); err == nil {
+		t.Fatal("a line was queued after the last one")
+	}
+	for _, want := range []string{"x", "last"} {
+		if line, ok := o.take(func() {}); !ok || string(line) != want {
+			t.Fatalf("took %q, want %q", line, want)
+		}
+	}
+	if _, ok := o.take(func() {}); ok {
+		t.Fatal("the box did not end")
+	}
 }
 
 func TestAnAgtermThatCannotHandPagesOverIsSaidSo(t *testing.T) {

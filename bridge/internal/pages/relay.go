@@ -27,6 +27,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net"
 	"slices"
@@ -50,8 +51,17 @@ const (
 	// lastWords is how long a closed page's channel may still speak. agterm announces the close of a
 	// review it just took BEFORE it answers the submit on that channel - found live, 2026-12-30 - and a
 	// phone that lost the answer could not tell a review sent from one that was not.
-	lastWords = 2 * time.Second
+	//
+	// The same goes for text: agterm asks for what was typed last on the channel of a page it is moving.
+	lastWords = 10 * time.Second
+	// farewell is how long an ended view may spend telling the phone so. The pane's next view waits.
+	farewell = 2 * time.Second
 )
+
+// emptyLimit is how long a view may hold the pane with nothing to show and nothing to ask. It has to
+// outlast agterm offering a page again after a broken channel, which takes one turn of its main loop.
+// A variable so a test need not wait for it.
+var emptyLimit = 5 * time.Second
 
 // Why a view ended, as the phone is told.
 const (
@@ -60,6 +70,8 @@ const (
 	EndSession     = "ended"       // the session is gone
 	EndUnsupported = "unsupported" // this agterm cannot hand a page to a phone
 	EndLost        = "lost"        // agterm stopped answering
+	EndEmpty       = "empty"       // nothing is left to show on this pane
+	EndSlow        = "slow"        // the phone could not take the page as fast as agterm requires
 )
 
 // required is what agterm must know before it will move a page that is already open.
@@ -68,7 +80,7 @@ var required = []string{"lead.report", "offer.id", "asks.only", "pending.snapsho
 
 // optional is what a phone may add when its build can draw it. Closed, so a phone cannot sign this
 // bridge up for work - a terminal overlay, a pick - that nothing here carries.
-var optional = []string{"ended", "ask.form", "ask.other", "page.content", "page.review", "page.document",
+var optional = []string{"ask.form", "ask.other", "page.content", "page.review", "page.document",
 	"page.pdf", "page.text", "page.links", "page.files", "page.expand", "page.table", "page.accept"}
 
 // fromPhonePage are the page-channel frames a phone may send; fromPhone, the presentation ones.
@@ -79,7 +91,7 @@ var (
 
 // Lead is the pane's leadership, held for as long as the view lasts.
 type Lead interface {
-	// Lost closes when somebody else leads. Nil when the holder cannot tell.
+	// Lost closes when somebody else leads.
 	Lost() <-chan struct{}
 	Release()
 }
@@ -128,16 +140,19 @@ type relay struct {
 	phone   net.Conn
 	present *agterm.Stream
 	readers sync.WaitGroup
-
-	wmu sync.Mutex
+	out     *outbox
 
 	mu    sync.Mutex
 	gen   int
 	pages map[string]*openPage
+	// closing is the pages agterm closed whose channel still speaks: a review's last text goes there.
+	closing map[string]*openPage
 	// channels is every page channel still open, those of closed pages included.
 	channels map[*agterm.Stream]bool
 	asks     map[string]map[string]json.RawMessage
 	closed   bool
+	// emptySince is when the last page or question went.
+	emptySince time.Time
 
 	endOnce sync.Once
 	end     chan string
@@ -146,11 +161,14 @@ type relay struct {
 // Run serves the view until either side ends it. It owns phone and closes it, and it releases the
 // lead whatever happens.
 func (v View) Run(ctx context.Context, phone net.Conn) string {
-	r := &relay{View: v, phone: phone, pages: map[string]*openPage{},
+	r := &relay{View: v, phone: phone, out: newOutbox(), pages: map[string]*openPage{},
+		closing: map[string]*openPage{}, emptySince: time.Now(),
 		channels: map[*agterm.Stream]bool{},
 		asks:     map[string]map[string]json.RawMessage{}, end: make(chan string, 1)}
+	written := make(chan struct{})
+	go func() { defer close(written); r.writePhone() }()
 	reason := r.run(ctx)
-	r.shutdown(reason)
+	r.shutdown(reason, written)
 	return reason
 }
 
@@ -161,7 +179,8 @@ func (r *relay) run(ctx context.Context) string {
 		return EndLost
 	}
 	r.present = present
-	kinds := append([]string(nil), required...)
+	// "ended" is this side's to read, not the phone's to draw, so it is not the phone's to leave out.
+	kinds := append([]string{"ended"}, required...)
 	for _, k := range r.Kinds {
 		if slices.Contains(optional, k) && !slices.Contains(kinds, k) {
 			kinds = append(kinds, k)
@@ -176,12 +195,13 @@ func (r *relay) run(ctx context.Context) string {
 	go r.readPhone()
 	beats, stopBeats := context.WithCancel(ctx)
 	defer stopBeats()
-	go r.beat(beats)
+	go r.watch(beats)
 
 	select {
 	case reason := <-r.end:
 		return reason
 	case <-r.Lead.Lost():
+		r.drain(ctx)
 		return EndTaken
 	case <-ctx.Done():
 		return EndReturned
@@ -192,9 +212,34 @@ func (r *relay) finish(reason string) {
 	r.endOnce.Do(func() { r.end <- reason })
 }
 
+// drain keeps relaying after the lead went, until agterm has closed every page channel. It asks for the
+// text typed last before it does, and an answer cut off here is text the owner loses.
+func (r *relay) drain(ctx context.Context) {
+	limit := time.After(lastWords)
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		r.mu.Lock()
+		open := len(r.channels)
+		r.mu.Unlock()
+		if open == 0 {
+			return
+		}
+		select {
+		case <-r.end:
+			return
+		case <-ctx.Done():
+			return
+		case <-limit:
+			return
+		case <-tick.C:
+		}
+	}
+}
+
 // shutdown lets everything go together. The lead first: agterm then takes the pages back as from a
 // viewer that left, which keeps a review open and a waiting command waiting.
-func (r *relay) shutdown(reason string) {
+func (r *relay) shutdown(reason string, written <-chan struct{}) {
 	r.mu.Lock()
 	r.closed = true
 	var channels []*agterm.Stream
@@ -210,28 +255,38 @@ func (r *relay) shutdown(reason string) {
 	for _, c := range channels {
 		_ = c.Close()
 	}
-	// Two seconds in all, for a write already stuck as well as this one: the pane's next view waits.
-	_ = r.phone.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	r.wmu.Lock()
-	if line, err := json.Marshal(message{Type: "end", Reason: reason}); err == nil {
-		_, _ = r.phone.Write(append(line, '\n'))
-	}
-	r.wmu.Unlock()
+	line, _ := json.Marshal(message{Type: "end", Reason: reason})
+	r.out.finish(append(line, '\n'), func() { _ = r.phone.SetWriteDeadline(time.Now().Add(farewell)) })
+	<-written
 	_ = r.phone.Close()
 	r.readers.Wait()
 }
 
-func (r *relay) beat(ctx context.Context) {
+// watch keeps the connection alive in both directions and ends a view with nothing in it, so that a
+// pane is never covered on the Mac for an empty screen on the phone.
+func (r *relay) watch(ctx context.Context) {
 	defer r.readers.Done()
-	tick := time.NewTicker(beatEvery)
-	defer tick.Stop()
+	beat := time.NewTicker(beatEvery)
+	defer beat.Stop()
+	look := time.NewTicker(emptyLimit / 5)
+	defer look.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-beat.C:
 			if r.toPhone(message{Type: "beat"}) != nil {
-				r.finish(EndReturned)
+				return
+			}
+		case <-look.C:
+			r.mu.Lock()
+			if len(r.pages)+len(r.channels)+len(r.asks) > 0 {
+				r.emptySince = time.Now()
+			}
+			empty := time.Since(r.emptySince) > emptyLimit
+			r.mu.Unlock()
+			if empty {
+				r.finish(EndEmpty)
 				return
 			}
 		}
@@ -332,11 +387,7 @@ func (r *relay) take(f frame) bool {
 }
 
 func (r *relay) pass(kind string, body json.RawMessage) bool {
-	if r.toPhone(message{Type: "present", Kind: kind, Body: body}) != nil {
-		r.finish(EndReturned)
-		return false
-	}
-	return true
+	return r.toPhone(message{Type: "present", Kind: kind, Body: body}) == nil
 }
 
 // offered claims the page and hands it on without its token.
@@ -410,13 +461,15 @@ func (r *relay) readPage(id string, offer int, channel *agterm.Stream) {
 			break
 		}
 		if r.toPhone(message{Type: "serve", Page: id, Offer: offer, Body: line}) != nil {
-			r.finish(EndReturned)
 			break
 		}
 	}
 	_ = channel.Close()
 	r.mu.Lock()
 	delete(r.channels, channel)
+	if c := r.closing[id]; c != nil && c.channel == channel {
+		delete(r.closing, id)
+	}
 	p := r.pages[id]
 	current := p != nil && p.channel == channel
 	if current {
@@ -435,6 +488,9 @@ func (r *relay) forget(id string) {
 	r.mu.Lock()
 	p := r.pages[id]
 	delete(r.pages, id)
+	if p != nil && p.channel != nil && r.channels[p.channel] {
+		r.closing[id] = p
+	}
 	r.mu.Unlock()
 	if p != nil && p.channel != nil {
 		time.AfterFunc(lastWords, func() { _ = p.channel.Close() })
@@ -470,6 +526,9 @@ func (r *relay) fromPhone(m message) error {
 	case "serve":
 		kind, _ := field[string](m.Body, "kind")
 		p := r.current(m.Page, m.Offer)
+		if p == nil && kind == "review" {
+			p = r.leaving(m.Page, m.Offer)
+		}
 		if p == nil || p.channel == nil || !slices.Contains(fromPhonePage, kind) {
 			return nil
 		}
@@ -524,10 +583,15 @@ func (r *relay) answerAsk(m message) error {
 }
 
 // current is the page the phone named, if the offer it answers is the one in force.
-func (r *relay) current(id string, offer int) *openPage {
+func (r *relay) current(id string, offer int) *openPage { return r.find(r.pages, id, offer) }
+
+// leaving is a page agterm closed whose channel it has not.
+func (r *relay) leaving(id string, offer int) *openPage { return r.find(r.closing, id, offer) }
+
+func (r *relay) find(in map[string]*openPage, id string, offer int) *openPage {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if p := r.pages[id]; p != nil && p.offer == offer {
+	if p := in[id]; p != nil && p.offer == offer {
 		copied := *p
 		return &copied
 	}
@@ -554,22 +618,33 @@ func (r *relay) toAgterm(kind, key string, body any) error {
 	return r.present.WriteLine(line)
 }
 
+// toPhone queues one message, and ends the view when it cannot.
 func (r *relay) toPhone(m message) error {
 	line, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
-	r.wmu.Lock()
-	defer r.wmu.Unlock()
-	r.mu.Lock()
-	closed := r.closed
-	r.mu.Unlock()
-	if closed {
-		return net.ErrClosed
+	if err := r.out.put(append(line, '\n')); err != nil {
+		if errors.Is(err, errSlow) {
+			r.finish(EndSlow)
+		}
+		return err
 	}
-	_ = r.phone.SetWriteDeadline(time.Now().Add(phoneWriteTimeout))
-	_, err = r.phone.Write(append(line, '\n'))
-	return err
+	return nil
+}
+
+func (r *relay) writePhone() {
+	for {
+		line, ok := r.out.take(func() { _ = r.phone.SetWriteDeadline(time.Now().Add(phoneWriteTimeout)) })
+		if !ok {
+			return
+		}
+		if _, err := r.phone.Write(line); err != nil {
+			r.out.abandon()
+			r.finish(EndReturned)
+			return
+		}
+	}
 }
 
 func field[T any](body json.RawMessage, name string) (T, bool) {

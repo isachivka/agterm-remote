@@ -182,7 +182,8 @@ func OpenManaged(ctx context.Context, socketPath string, size Size) (*Hold, erro
 	return nil, err
 }
 
-// Lost closes when the daemon says another client leads. Nil, so never ready, for a hold from Open.
+// Lost closes when the daemon says another client leads, or the connection ends. Nil, so never ready,
+// for a hold from Open.
 func (h *Hold) Lost() <-chan struct{} { return h.lost }
 
 // noteRole applies a role change: a little-endian u32 generation, then the role. Run by the reader
@@ -459,6 +460,12 @@ func (h *Hold) write(frames []byte) error {
 // us, and the daemon's loop is single-threaded.
 func (h *Hold) read() {
 	defer close(h.done)
+	// A daemon that is gone has no leader either.
+	defer func() {
+		if h.led != nil && isClosed(h.led) && !isClosed(h.lost) {
+			close(h.lost)
+		}
+	}()
 	header := make([]byte, headerLen)
 	for {
 		if _, err := io.ReadFull(h.conn, header); err != nil {

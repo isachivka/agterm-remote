@@ -44,7 +44,9 @@ to create sessions and type into them, and a page opened with `--js` can do so w
 wider than the bridge's own closed list of verbs, and it is deliberate: the page is the same page, from
 the same person. What the bridge holds is that such a request is passed on only for a page agterm is
 handing to that phone at that moment, over the pinned connection. The phone never receives the token
-that claims a page, and agterm applies its own limits to what a page may ask.
+that claims a page, and agterm applies its own limits to what a page may ask. A page stays open for as
+long as the phone shows it, so the pairing is checked for all of that time: unpairing a phone ends the
+page it has within seconds.
 
 ### A stolen laptop is explicitly out of scope
 

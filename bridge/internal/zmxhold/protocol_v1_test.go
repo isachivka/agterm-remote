@@ -142,6 +142,19 @@ func TestAManagedHoldIsLedByTheDaemonsWordAndTypesNothing(t *testing.T) {
 	}
 }
 
+func TestAManagedHoldIsLostWithItsConnection(t *testing.T) {
+	_, h, err := managed(t, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Close()
+	select {
+	case <-h.Lost():
+	case <-time.After(2 * time.Second):
+		t.Fatal("the connection is gone and the hold still claims to lead")
+	}
+}
+
 func TestAManagedHoldThatWasNotGivenTheLeadIsAnError(t *testing.T) {
 	if _, h, err := managed(t, 2); err == nil {
 		h.Close()

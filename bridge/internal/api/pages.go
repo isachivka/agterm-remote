@@ -2,12 +2,14 @@ package api
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/isachivka/agterm-remote/bridge/internal/agterm"
 	"github.com/isachivka/agterm-remote/bridge/internal/pages"
@@ -39,8 +41,10 @@ type Page struct {
 type pageViews struct {
 	mu sync.Mutex
 	// on is off by default; see EnablePages.
-	on    bool
-	views map[string]*pageView
+	on bool
+	// paired is the phones paired right now. Nil only in a test.
+	paired func() []*x509.Certificate
+	views  map[string]*pageView
 }
 
 type pageView struct {
@@ -48,8 +52,17 @@ type pageView struct {
 	done   chan struct{}
 }
 
+// pairedCheckEvery is how long an unpaired phone keeps a view that was open.
+const pairedCheckEvery = 2 * time.Second
+
 // EnablePages turns on the page verb and the list of pages. Called before anything is served.
-func (h *Handler) EnablePages() { h.pages.on = true }
+//
+// paired is read for as long as a view lasts, not only when it opens. The pin is checked in the
+// handshake, and a view has no other end: a phone unpaired because it was stolen would otherwise keep
+// the page it had, and the page's power to type, for as long as it stayed connected.
+func (h *Handler) EnablePages(paired func() []*x509.Certificate) {
+	h.pages.on, h.pages.paired = true, paired
+}
 
 // Streams reports whether verb is served by [Handler.Stream]. False while pages are off, so the verb is
 // then refused by name like any other this bridge does not know.
@@ -58,18 +71,28 @@ func (h *Handler) Streams(verb string) bool { return h.pages.on && verb == VerbP
 // Stream answers req once through reply, and if that answer was ok serves the pane's pages on conn
 // until the view ends. The phone must wait for the answer before it sends anything.
 func (h *Handler) Stream(ctx context.Context, req Request, conn net.Conn, reply func(Response) error) {
-	lead, paneID, err := h.startView(ctx, req)
+	if !h.pages.stillPaired(ctx) {
+		_ = reply(fail("this phone is no longer paired"))
+		return
+	}
+	paneID, err := h.paneID(ctx, req)
 	if err != nil {
 		_ = reply(fail(err.Error()))
 		return
 	}
+	// The pane is reserved BEFORE its lead is taken. The other way round, a phone that reconnects while
+	// its first request is still being answered takes the lead from itself, and neither view works.
 	ctx, end, err := h.pages.claim(ctx, paneID)
 	if err != nil {
-		lead.Release()
 		_ = reply(fail(err.Error()))
 		return
 	}
 	defer end()
+	lead, err := h.leadPane(ctx, req.Session, req.Pane)
+	if err != nil {
+		_ = reply(fail(err.Error()))
+		return
+	}
 	if err := reply(Response{OK: true}); err != nil {
 		lead.Release()
 		return
@@ -78,49 +101,77 @@ func (h *Handler) Stream(ctx context.Context, req Request, conn net.Conn, reply 
 	log.Printf("pages: a view ended (%s)", reason)
 }
 
-// startView checks the request and takes the lead of its pane.
-func (h *Handler) startView(ctx context.Context, req Request) (pages.Lead, string, error) {
+// paneID checks the request and finds the stable identity of the pane it names.
+func (h *Handler) paneID(ctx context.Context, req Request) (string, error) {
 	if err := validateSessionID(req.Session); err != nil {
-		return nil, "", err
+		return "", err
 	}
 	pane, err := paneFor(req)
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
 	tree, err := h.client.Tree(ctx)
 	if err != nil {
-		return nil, "", errors.New(describe(err))
+		return "", errors.New(describe(err))
 	}
-	paneID := ""
 	for _, ws := range tree.Workspaces {
 		for _, s := range ws.Sessions {
 			if s.ID != req.Session {
 				continue
 			}
 			for _, surface := range s.Surfaces {
-				if surface.Kind == string(pane) {
-					paneID = surface.PaneID
+				if surface.Kind == string(pane) && surface.PaneID != "" {
+					return surface.PaneID, nil
 				}
 			}
 		}
 	}
-	if paneID == "" {
-		return nil, "", errors.New("that pane is no longer open on the Mac. Refresh the list")
+	return "", errors.New("that pane is no longer open on the Mac. Refresh the list")
+}
+
+// paneLead is a view's hold on its pane: its own connection, or the tall fit's.
+type paneLead struct {
+	h      *Handler
+	daemon string
+	// hold is the view's own connection, nil when the fit led the pane already.
+	hold *zmxhold.Hold
+	size zmxhold.Size
+	// underFit says the fit leads, so losing hold's role means nothing. Guarded by height.mu.
+	underFit bool
+
+	lost chan struct{}
+	once sync.Once
+}
+
+func (l *paneLead) Lost() <-chan struct{} { return l.lost }
+
+// end tells the view its pane is led by somebody else.
+func (l *paneLead) end() { l.once.Do(func() { close(l.lost) }) }
+
+func (l *paneLead) Release() {
+	l.h.height.mu.Lock()
+	if l.h.height.leads[l.daemon] == l {
+		delete(l.h.height.leads, l.daemon)
 	}
-	// The view this phone left behind goes first: a lost connection is noticed here seconds later than
-	// on the phone, and its lead must not outlive the one about to be taken.
-	h.pages.end(paneID)
-	lead, err := h.leadPane(ctx, req.Session, string(pane))
-	return lead, paneID, err
+	l.h.height.mu.Unlock()
+	if l.hold == nil {
+		return
+	}
+	if err := l.hold.Release(l.size); err != nil {
+		log.Printf("pages: letting the pane go failed (%v)", err)
+	}
 }
 
 // leadPane is the ONE place a page view gets a pane's lead, and it knows about the tall fit.
 //
 // Two clients of this bridge on one daemon would take the lead from each other, and the one that
 // let go would leave the pane to agterm at agterm's size - measured 2026-12-30: a fit at 200 rows
-// was back at 56 as soon as a second client came and went. So a pane the fit holds is led by the
-// fit's own connection, and a view adds nothing and releases nothing.
-func (h *Handler) leadPane(ctx context.Context, session, pane string) (pages.Lead, error) {
+// was back at 56 as soon as a second client came and went. So a view of a pane the fit holds uses the
+// fit's own connection, and a fit pressed during a view takes the view over: see holdHeight.
+func (h *Handler) leadPane(ctx context.Context, session, pane string) (*paneLead, error) {
+	if pane == "" {
+		pane = string(agterm.PaneLeft)
+	}
 	inv, err := h.client.ZmxList(ctx)
 	if err != nil {
 		return nil, errors.New(describe(err))
@@ -133,53 +184,70 @@ func (h *Handler) leadPane(ctx context.Context, session, pane string) (pages.Lea
 		return nil, errors.New("this pane was opened before agterm was updated. Open the page on the Mac, or reopen the session there")
 	}
 
+	// opMu because the fit's record is read below; the order is opMu, then height.mu, as everywhere.
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
 	h.height.mu.Lock()
 	defer h.height.mu.Unlock()
-	if held := h.height.held; held != nil && held.daemon == entry.Daemon && held.hold.Err() == nil {
+	lead := &paneLead{h: h, daemon: entry.Daemon, lost: make(chan struct{})}
+	held := h.height.held
+	switch {
+	case held != nil && held.daemon == entry.Daemon && held.hold.Err() == nil:
 		if err := held.hold.Claim(held.hold.Held()); err != nil {
 			return nil, fmt.Errorf("the pane could not be taken over: %w", err)
 		}
-		return fitLead{}, nil
+		lead.underFit = true
+	case held != nil && held.daemon == entry.Daemon, h.owes(entry.Daemon),
+		h.store != nil && recordNames(h.store.Active, entry.Daemon):
+		// The pty may still be at a fit's height. Read now, that would pass for its own size, and be
+		// put back as such.
+		return nil, errors.New("this pane is still being put back after a phone fit. Run \"Undo phone fit\" on the Mac and try again")
+	default:
+		size, err := h.ptySize(int(entry.LeaderPID))
+		if err != nil {
+			return nil, errors.New("the size of that pane could not be read. Try again")
+		}
+		lead.size = zmxhold.Size{Rows: size.Rows, Cols: size.Cols}
+		if lead.hold, err = zmxhold.OpenManaged(ctx, filepath.Join(inv.SocketDir, entry.Daemon), lead.size); err != nil {
+			return nil, fmt.Errorf("the pane could not be taken over: %w", err)
+		}
+		// Ends with the hold: Lost closes when its connection does.
+		go func() {
+			<-lead.hold.Lost()
+			h.height.mu.Lock()
+			defer h.height.mu.Unlock()
+			if !lead.underFit {
+				lead.end()
+			}
+		}()
 	}
-	size, err := h.ptySize(int(entry.LeaderPID))
-	if err != nil {
-		return nil, errors.New("the size of that pane could not be read. Try again")
+	if h.height.leads == nil {
+		h.height.leads = map[string]*paneLead{}
 	}
-	at := zmxhold.Size{Rows: size.Rows, Cols: size.Cols}
-	hold, err := zmxhold.OpenManaged(ctx, filepath.Join(inv.SocketDir, entry.Daemon), at)
-	if err != nil {
-		return nil, fmt.Errorf("the pane could not be taken over: %w", err)
-	}
-	return ownLead{hold: hold, size: at}, nil
+	h.height.leads[entry.Daemon] = lead
+	return lead, nil
 }
 
-// fitLead is a pane the tall fit already leads.
-type fitLead struct{}
-
-func (fitLead) Lost() <-chan struct{} { return nil }
-func (fitLead) Release()              {}
-
-// ownLead is a pane led for the view alone, at the size it already had.
-type ownLead struct {
-	hold *zmxhold.Hold
-	size zmxhold.Size
-}
-
-func (l ownLead) Lost() <-chan struct{} { return l.hold.Lost() }
-
-func (l ownLead) Release() {
-	if err := l.hold.Release(l.size); err != nil {
-		log.Printf("pages: letting the pane go failed (%v)", err)
-	}
-}
-
-// claim records a view of a pane and returns its context and what to call when it is over.
+// claim reserves a pane for one view and returns the view's context and what to call when it is over.
+//
+// The newest wins: a view already there is ended, and waited for, because a lost connection is noticed
+// here seconds later than on the phone and the phone is back by then.
 func (p *pageViews) claim(ctx context.Context, paneID string) (context.Context, func(), error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.views[paneID] != nil {
-		return nil, nil, errors.New("that page is being opened on another phone. Try again")
+	for {
+		p.mu.Lock()
+		old := p.views[paneID]
+		if old == nil {
+			break
+		}
+		p.mu.Unlock()
+		old.cancel()
+		select {
+		case <-old.done:
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
 	}
+	defer p.mu.Unlock()
 	if len(p.views) >= maxViews {
 		return nil, nil, errors.New("too many pages are open on phones. Close one and try again")
 	}
@@ -189,6 +257,22 @@ func (p *pageViews) claim(ctx context.Context, paneID string) (context.Context, 
 	ctx, cancel := context.WithCancel(ctx)
 	v := &pageView{cancel: cancel, done: make(chan struct{})}
 	p.views[paneID] = v
+	go func() {
+		tick := time.NewTicker(pairedCheckEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if !p.stillPaired(ctx) {
+					log.Printf("pages: a view ended because its phone was unpaired")
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 	return ctx, func() {
 		cancel()
 		p.mu.Lock()
@@ -198,15 +282,18 @@ func (p *pageViews) claim(ctx context.Context, paneID string) (context.Context, 
 	}, nil
 }
 
-// end stops the view of a pane, if there is one, and waits until it has let go.
-func (p *pageViews) end(paneID string) {
-	p.mu.Lock()
-	v := p.views[paneID]
-	p.mu.Unlock()
-	if v != nil {
-		v.cancel()
-		<-v.done
+// stillPaired compares the certificate this connection authenticated with against the phones paired now.
+func (p *pageViews) stillPaired(ctx context.Context) bool {
+	if p.paired == nil {
+		return true
 	}
+	certificate, _ := ctx.Value(phoneKey{}).(string)
+	for _, c := range p.paired() {
+		if string(c.Raw) == certificate {
+			return true
+		}
+	}
+	return false
 }
 
 // pagesOf lists what is shown over s. titles are the reviews of every session, because a review can

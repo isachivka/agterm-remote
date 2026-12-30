@@ -266,9 +266,6 @@ func run(listenAddr, advertiseAddr, socketPath, stateDir, logPath string, lanCer
 	// points-per-column line per display and the geometry to put back - no session name, no text.
 	client := agterm.New(socketPath)
 	handler := api.New(client, stateDir)
-	if pagesOn {
-		handler.EnablePages()
-	}
 
 	// The enrolment window.
 	//
@@ -312,13 +309,17 @@ func run(listenAddr, advertiseAddr, socketPath, stateDir, logPath string, lanCer
 	// whoever writes the next entry point - which is the same reason its handshake-failure aggregate
 	// has never depended on a caller either.
 	enrolment := enroll.NewHandler(window, peers, leaf, pairedPhone)
+	pinned := enroll.NewPinnedClients(peers).Certificates
+	if pagesOn {
+		handler.EnablePages(pinned)
+	}
 
 	// The third argument is what a connection that negotiated `agterm/enroll-1` reaches, and the
 	// switch in listener.accept is what guarantees it reaches nothing else. Everything enrolment
 	// needs is held by that handler rather than reachable from the API one: the window, the trust
 	// store, this bridge's certificate.
 	srv := listener.New(
-		enroll.ServerConfigFor(own, enroll.NewPinnedClients(peers).Certificates, window),
+		enroll.ServerConfigFor(own, pinned, window),
 		handler,
 		enrolment,
 		false)

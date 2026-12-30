@@ -2,11 +2,14 @@ package api
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"net"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/isachivka/agterm-remote/bridge/internal/agterm"
 	"github.com/isachivka/agterm-remote/bridge/internal/agterm/agtermtest"
@@ -65,7 +68,7 @@ func TestPagesAreAbsentUntilTurnedOn(t *testing.T) {
 
 func TestSessionsListTheirPages(t *testing.T) {
 	h := pagesAgterm(t, zmxholdtest.StartProto(t, 1), false)
-	h.EnablePages()
+	h.EnablePages(nil)
 	got := h.Handle(context.Background(), Request{Verb: VerbSessions})
 	if !got.OK || len(got.Sessions) != 3 {
 		t.Fatalf("got %+v", got)
@@ -84,7 +87,7 @@ func TestSessionsListTheirPages(t *testing.T) {
 func TestAViewIsRefusedWithSomethingToDo(t *testing.T) {
 	d := zmxholdtest.StartProto(t, 1)
 	h := pagesAgterm(t, d, true)
-	h.EnablePages()
+	h.EnablePages(nil)
 	if got := refusal(t, h, Request{Session: "active"}); !strings.Contains(got, "session") {
 		t.Errorf("a session that is not an id: %q", got)
 	}
@@ -122,19 +125,24 @@ func TestAViewOfAFittedPaneUsesTheFitsOwnLead(t *testing.T) {
 	}
 }
 
-func TestOnePaneHasOneView(t *testing.T) {
+func TestTheNewestViewOfAPaneWins(t *testing.T) {
 	var p pageViews
 	ctx, end, err := p.claim(context.Background(), "A")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := p.claim(context.Background(), "A"); err == nil {
-		t.Fatal("two views of one pane")
-	}
-	go func() { <-ctx.Done(); end() }()
-	p.end("A")
+	var over atomic.Bool
+	go func() {
+		<-ctx.Done()
+		time.Sleep(20 * time.Millisecond)
+		over.Store(true)
+		end()
+	}()
 	if _, _, err := p.claim(context.Background(), "A"); err != nil {
 		t.Fatalf("the pane was not free after its view ended: %v", err)
+	}
+	if !over.Load() {
+		t.Fatal("the second view began before the first had let go")
 	}
 	for _, id := range []string{"B", "C", "D"} {
 		if _, _, err := p.claim(context.Background(), id); err != nil {
@@ -143,5 +151,57 @@ func TestOnePaneHasOneView(t *testing.T) {
 	}
 	if _, _, err := p.claim(context.Background(), "E"); err == nil {
 		t.Fatal("the bound on views is not held")
+	}
+}
+
+// Unpairing is the remedy for a stolen phone, and the pin is only read in a handshake.
+func TestUnpairingEndsAnOpenView(t *testing.T) {
+	var gone atomic.Bool
+	p := pageViews{paired: func() []*x509.Certificate {
+		if gone.Load() {
+			return nil
+		}
+		return []*x509.Certificate{{Raw: []byte("phone")}}
+	}}
+	ctx, end, err := p.claim(WithPhone(context.Background(), []byte("phone")), "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer end()
+	if !p.stillPaired(ctx) {
+		t.Fatal("a paired phone was taken for an unpaired one")
+	}
+	gone.Store(true)
+	select {
+	case <-ctx.Done():
+	case <-time.After(3 * pairedCheckEvery):
+		t.Fatal("the view outlived its phone's pairing")
+	}
+}
+
+func TestLettingTheFitGoEndsTheViewUnderIt(t *testing.T) {
+	d := zmxholdtest.StartProto(t, 1)
+	h := pagesAgterm(t, d, false)
+	hold, err := zmxhold.Open(context.Background(), d.Path, zmxhold.ProtocolV1, zmxhold.Size{Rows: 200, Cols: 41})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.height.held = &heightHold{hold: hold, daemon: filepath.Base(d.Path), socketPath: d.Path,
+		proto: zmxhold.ProtocolV1, original: zmxhold.Size{Rows: 56, Cols: 41}}
+	lead, err := h.leadPane(context.Background(), pagesSession, "left")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.height.mu.Lock()
+	h.letGoLocked(context.Background(), nil, 0)
+	h.height.mu.Unlock()
+	select {
+	case <-lead.Lost():
+	case <-time.After(time.Second):
+		t.Fatal("the view was left holding a pane nobody leads")
+	}
+	lead.Release()
+	if len(h.height.leads) != 0 {
+		t.Fatal("the lead is still on record")
 	}
 }

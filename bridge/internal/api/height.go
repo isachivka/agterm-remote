@@ -85,6 +85,9 @@ type heightState struct {
 	// from the PUBLISHED copy, then waits for opMu - and a tall press can land in between. The number
 	// the read saw travels with its decision, so a drop meant for one hold never lets go of the next.
 	claims atomic.Uint64
+	// leads is the page views' leads, by daemon. Kept here because a fit and a view on one pane share
+	// one lead: see leadPane.
+	leads map[string]*paneLead
 }
 
 // heightHold is one hold and what it needs to be released or re-opened.
@@ -312,8 +315,16 @@ func (h *Handler) holdHeight(ctx context.Context, req Request, columns int, prev
 		}
 	}
 
+	// A page view on this pane goes on under the fit's lead rather than ending as if taken.
+	view := h.height.leads[entry.Daemon]
+	if view != nil {
+		view.underFit = true
+	}
 	hold, err := h.openHold(ctx, socketPath, zmxhold.Protocol(entry.ZmxProtocol()), size)
 	if err != nil {
+		if view != nil {
+			view.end()
+		}
 		log.Printf("height: the daemon would not take the hold (%v); width only", err)
 		// **Not proof that the pty never moved.** Open is Init, then the claim, then the size, as
 		// separate writes; a daemon that took the claim and dropped the connection before the size
@@ -488,6 +499,14 @@ func (h *Handler) keepHeight(ctx context.Context, session, pane string, inv *agt
 		return false
 	}
 
+	// Somebody at the Mac took the pane. A page view on it ends here, and the re-claim waits for the
+	// next check: claiming now would send the page they just took straight back to the phone.
+	if view := h.height.leads[entry.Daemon]; view != nil {
+		view.end()
+		delete(h.height.leads, entry.Daemon)
+		return false
+	}
+
 	if h.height.held.hold.Err() != nil {
 		// The daemon dropped the connection - it restarted, or agterm detached everything. A
 		// Claim on a dead socket cannot help; a fresh connection with the same original can.
@@ -587,6 +606,9 @@ func putBackSize(original zmxhold.Size, columns int) zmxhold.Size {
 func (h *Handler) letGoLocked(ctx context.Context, fit *resize.Fit, columns int) (back bool, lost *resize.HeightRestore) {
 	if held := h.height.held; held != nil {
 		h.height.held = nil
+		if view := h.height.leads[held.daemon]; view != nil {
+			view.end()
+		}
 		to := putBackSize(held.original, columns)
 		owed := &resize.HeightRestore{Daemon: held.daemon, SocketPath: held.socketPath,
 			ZmxProtocol: uint8(held.proto), Rows: to.Rows, Cols: to.Cols}

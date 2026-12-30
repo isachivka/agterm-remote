@@ -119,7 +119,7 @@ func TestRealAgtermPages(t *testing.T) {
 
 	client := agterm.New(agterm.DefaultSocketPath())
 	h := New(client, t.TempDir())
-	h.EnablePages()
+	h.EnablePages(nil)
 	kinds := []string{"ended", "ask.form", "ask.other", "page.content", "page.review"}
 	open := func(pane string) (*livePhone, chan struct{}) {
 		mine, theirs := net.Pipe()
