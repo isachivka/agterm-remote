@@ -48,13 +48,17 @@ runner="$package.test/androidx.test.runner.AndroidJUnitRunner"
 suite="dev.isachivka.agtermremote.settings.AddressChangeTest"
 
 bridge_pid=""
+. "$root/scripts/lib/keep-keymap.sh"
 cleanup() {
     [ -n "$bridge_pid" ] && kill "$bridge_pid" 2>/dev/null || true
+    [ -n "$bridge_pid" ] && wait "$bridge_pid" 2>/dev/null || true
+    restore_keymap
     "$adb" reverse --remove "tcp:$port" >/dev/null 2>&1 || true
     "$adb" reverse --remove "tcp:$moved" >/dev/null 2>&1 || true
     rm -rf "$work"
 }
 trap cleanup EXIT
+keep_keymap "$work/keymap.before"
 
 # The emulator has to be UNLOCKED, and the failure when it is not is unrecognisable — see the longer
 # note in enrol-end-to-end.sh. "0 tests, green" is the exact shape of evidence this project refuses.

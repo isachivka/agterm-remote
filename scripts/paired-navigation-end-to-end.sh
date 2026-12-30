@@ -28,9 +28,11 @@ PACKAGE=dev.isachivka.agtermremote
 
 cd "$ROOT/bridge" && go build -o "$STATE.bridge" ./cmd/agterm-remote-bridge
 rm -rf "$STATE" && mkdir -p "$STATE" && chmod 700 "$STATE"
+. "$ROOT/scripts/lib/keep-keymap.sh"
+keep_keymap "$STATE/keymap.before"
 "$STATE.bridge" --listen "127.0.0.1:$PORT" --advertise "127.0.0.1:$PORT" --state-dir "$STATE" --log "$STATE/bridge.log" &
 BRIDGE=$!
-trap 'kill "$BRIDGE" 2>/dev/null || true' EXIT
+trap 'kill "$BRIDGE" 2>/dev/null || true; wait "$BRIDGE" 2>/dev/null || true; restore_keymap' EXIT
 for _ in $(seq 1 50); do grep -q "ready" "$STATE/bridge.log" 2>/dev/null && break; sleep 0.1; done
 
 CODE="$(python3 - "$STATE/control.sock" "127.0.0.1:$PORT" <<'PY'

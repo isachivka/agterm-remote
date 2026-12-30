@@ -47,12 +47,16 @@ adb="$ANDROID_HOME/platform-tools/adb"
 package="dev.isachivka.agtermremote"
 
 bridge_pid=""
+. "$root/scripts/lib/keep-keymap.sh"
 cleanup() {
     [ -n "$bridge_pid" ] && kill "$bridge_pid" 2>/dev/null || true
+    [ -n "$bridge_pid" ] && wait "$bridge_pid" 2>/dev/null || true
+    restore_keymap
     "$adb" reverse --remove "tcp:$port" >/dev/null 2>&1 || true
     rm -rf "$work"
 }
 trap cleanup EXIT
+keep_keymap "$work/keymap.before"
 
 command -v qrencode >/dev/null || {
     echo "qrencode is not installed - brew install qrencode" >&2
