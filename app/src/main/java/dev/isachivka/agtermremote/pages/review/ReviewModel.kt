@@ -21,6 +21,7 @@ fun ReviewFailure.text(): UiText = when (this) {
         ReviewFailure.Why.TOO_LONG -> R.string.review_too_long
         ReviewFailure.Why.UNREADABLE -> R.string.review_unreadable
         ReviewFailure.Why.NO_ANSWER -> R.string.review_may_be_lost
+        ReviewFailure.Why.UNCONFIRMED -> R.string.review_unconfirmed
     })
 }
 

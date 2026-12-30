@@ -180,7 +180,7 @@ sealed interface ReviewFailure {
     /** The phone's own refusal; it never reached the origin. */
     data class Local(val why: Why) : ReviewFailure
 
-    enum class Why { GONE, PAUSED, TOO_LONG, UNREADABLE, NO_ANSWER }
+    enum class Why { GONE, PAUSED, TOO_LONG, UNREADABLE, NO_ANSWER, UNCONFIRMED }
 }
 
 /** The draft as the screen sees it: with what the origin has not confirmed yet. */

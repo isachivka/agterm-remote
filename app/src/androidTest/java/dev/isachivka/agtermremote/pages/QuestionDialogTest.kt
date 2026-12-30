@@ -3,6 +3,7 @@ package dev.isachivka.agtermremote.pages
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -48,6 +49,24 @@ class QuestionDialogTest {
         }
         compose.onNodeWithTag(TAG_QUESTION_SENT).assertExists()
         compose.onNodeWithTag("question:ok").assertDoesNotExist()
+    }
+
+    @Test
+    fun whatWasTypedSurvivesTheScreenAndTheQuestionCanBeLeftToTheMac() {
+        var kept: Draft? = null
+        var returned = 0
+        val shown = mutableStateOf(true)
+        compose.setContent {
+            AppTheme {
+                if (shown.value) QuestionDialog(Asked(question), kept, onDraft = { kept = it }, onReturn = { returned++ }) { _, _ -> }
+            }
+        }
+        compose.onNodeWithTag(TAG_QUESTION_INPUT).performTextInput("MySQL")
+        compose.runOnIdle { shown.value = false }
+        compose.runOnIdle { shown.value = true }
+        compose.onNodeWithTag(TAG_QUESTION_INPUT).assertTextContains("MySQL")
+        compose.onNodeWithTag(TAG_QUESTION_RETURN).performClick()
+        compose.runOnIdle { assertEquals(1, returned) }
     }
 
     @Test

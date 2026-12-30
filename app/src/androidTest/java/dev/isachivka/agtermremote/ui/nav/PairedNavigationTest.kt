@@ -1,6 +1,7 @@
 package dev.isachivka.agtermremote.ui.nav
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -48,31 +49,36 @@ class PairedNavigationTest {
         val code = InstrumentationRegistry.getArguments().getString("pairingCode")
         assumeTrue("no pairing code; see scripts/paired-navigation-end-to-end.sh", code != null)
 
-        // Unpaired at launch, so the app opened on the pairing screen with no terminal beneath it -
-        // the case that had nowhere to go.
-        compose.onNodeWithText("Settings").assertIsDisplayed()
-        // Both sit below the viewfinder in a scrolling column; a click at their coordinates without
-        // scrolling lands on whatever is on screen there instead, and the test then waits on nothing.
-        compose.onNodeWithTag(TAG_PASTE_FIELD).performScrollTo().performTextInput(code!!)
-        compose.onNodeWithTag(TAG_PAIR).performScrollTo().performClick()
-
-        // The terminal's own control, which no other screen carries. "Terminal" as a word is also a
-        // section heading on the settings screen, so it proves nothing.
-        // Either the terminal, or the pairing screen's own verdict - and the verdict is what the
-        // failure message carries, so a red run says what the phone said rather than "timed out".
-        compose.waitUntil(timeoutMillis = 60_000) {
-            compose.onAllNodesWithTag(TAG_OPEN_SETTINGS).fetchSemanticsNodes().isNotEmpty() ||
-                compose.onAllNodesWithTag(TAG_FAILURE_REASON).fetchSemanticsNodes().isNotEmpty()
-        }
-        val refused = compose.onAllNodesWithTag(TAG_FAILURE_REASON).fetchSemanticsNodes()
-        if (refused.isNotEmpty()) {
-            val said = refused.first().config.getOrNull(SemanticsProperties.Text)
-                ?.joinToString { it.text }
-            throw AssertionError("the phone did not pair: $said")
-        }
-        compose.onNodeWithTag(TAG_OPEN_SETTINGS).assertIsDisplayed()
+        compose.pairWith(code!!)
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertNotNull("the terminal is up but nothing is stored", PairedLaptop(context).read())
     }
+}
+
+/** Pairs through the app's own screens and ends on the terminal's. The app must have opened unpaired. */
+internal fun ComposeTestRule.pairWith(code: String) {
+    // Unpaired at launch, so the app opened on the pairing screen with no terminal beneath it -
+    // the case that had nowhere to go.
+    onNodeWithText("Settings").assertIsDisplayed()
+    // Both sit below the viewfinder in a scrolling column; a click at their coordinates without
+    // scrolling lands on whatever is on screen there instead, and the test then waits on nothing.
+    onNodeWithTag(TAG_PASTE_FIELD).performScrollTo().performTextInput(code)
+    onNodeWithTag(TAG_PAIR).performScrollTo().performClick()
+
+    // The terminal's own control, which no other screen carries. "Terminal" as a word is also a
+    // section heading on the settings screen, so it proves nothing.
+    // Either the terminal, or the pairing screen's own verdict - and the verdict is what the
+    // failure message carries, so a red run says what the phone said rather than "timed out".
+    waitUntil(timeoutMillis = 60_000) {
+        onAllNodesWithTag(TAG_OPEN_SETTINGS).fetchSemanticsNodes().isNotEmpty() ||
+            onAllNodesWithTag(TAG_FAILURE_REASON).fetchSemanticsNodes().isNotEmpty()
+    }
+    val refused = onAllNodesWithTag(TAG_FAILURE_REASON).fetchSemanticsNodes()
+    if (refused.isNotEmpty()) {
+        val said = refused.first().config.getOrNull(SemanticsProperties.Text)
+            ?.joinToString { it.text }
+        throw AssertionError("the phone did not pair: $said")
+    }
+    onNodeWithTag(TAG_OPEN_SETTINGS).assertIsDisplayed()
 }

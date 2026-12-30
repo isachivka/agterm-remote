@@ -35,7 +35,7 @@ Taken at commit `9ed4d9717b5e2fd77eff0958c61adece5429d2eb`.
   `app/src/main/java/dev/agdroid/ui/AskForm.kt`
 - Changed: comments rewritten in English; the dialog takes a question and a callback in place of the
   stream; a whole row is one control for a screen reader; the clock only shows the time, and agterm ends
-  the question.
+  the question; what was typed outlives the screen; a button leaves the question to the Mac.
 
 ### agdroid: the review core
 
@@ -56,7 +56,20 @@ be taken by applying the upstream difference.
 - Changed: comments rewritten in English; one package in place of `core` and `ssh`. `PageServeClient` owns no
   stream and no thread: it is given a function that sends a frame, `receive` takes a frame, `lost` and `close`
   end it, and a request that races with the end fails at once. Reading a log is left out. In
-  `ReviewReplicaTest` a small fake drives that client in place of an ssh server.
+  `ReviewReplicaTest` a small fake drives that client in place of an ssh server. A push this version does not
+  know no longer ends the channel. An end of the review that was sent and not answered has a reason of its own
+  (`UNCONFIRMED`), and `ReviewReplica` keeps for the caller how the review was ended from here, whether the last
+  text may be missing, and a failed end for a screen made after it.
+
+### agdroid: the review screen
+
+- Here: `ReviewScreen.kt` and `PageTheme.kt` in
+  `app/src/main/java/dev/isachivka/agtermremote/pages/review/`
+- There, under `app/src/main/java/dev/agdroid/`: `ui/ReviewScreen.kt`; the web view's helpers from
+  `ui/PageScreen.kt`; `PageTheme` from `core/MarkdownPage.kt`
+- Changed: comments rewritten in English; the colours are this app's theme; the bar with the title and the
+  buttons, the lost connection and the end of a review belong to `pages/PaneScreen.kt`, which is not borrowed;
+  the page's canvas is painted in the page's own background.
 
 ## agterm
 

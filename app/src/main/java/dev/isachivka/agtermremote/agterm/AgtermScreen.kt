@@ -1,5 +1,7 @@
 package dev.isachivka.agtermremote.agterm
 
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.material3.AssistChip
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -205,6 +207,8 @@ fun AgtermScreen(
     /** The card's refresh button: asks the bridge past its cache. */
     onRefreshLimits: () -> Unit = {},
     onVoice: (String?) -> Unit = {},
+    /** Takes the pane from the Mac to show its review here. Offered only where there is one. */
+    onOpenReview: (BridgeSession, Pane) -> Unit = { _, _ -> },
 ) {
     val watching = (state as? AgtermUiState.Sessions)?.watching
     // The hierarchy, built once per state and read by the header control as well as by the list.
@@ -489,6 +493,8 @@ fun AgtermScreen(
                     .testTag(TAG_FIT_DISABLED_REASON),
             )
         }
+
+        if (watching != null) ReviewLabels(watching, Modifier.padding(horizontal = 12.dp)) { onOpenReview(watching, it) }
 
         // **The connection row replaced the subtitle.** *"Sessions on your laptop"* said what the
         // screen already showed; this row says the two things it did not - that something is
@@ -875,7 +881,7 @@ fun AgtermScreen(
                             modifier = Modifier.testTag(TAG_LIST_PULL_REFRESH),
                         ) {
                             SessionList(
-                                groups, onOpen, onRefresh, listAnchor, onListAnchor,
+                                groups, onOpen, onOpenReview, onRefresh, listAnchor, onListAnchor,
                                 closedWorkspaces, onClosedWorkspaces, onCreateSession, onBeginRename,
                                 limits, onRefreshLimits,
                             )
@@ -1381,6 +1387,7 @@ private fun ConnectionRow(laptop: String, sessions: Int, onDisconnect: () -> Uni
 private fun SessionList(
     groups: List<WorkspaceGroup>,
     onOpen: (BridgeSession) -> Unit,
+    onOpenReview: (BridgeSession, Pane) -> Unit,
     onRefresh: () -> Unit,
     listAnchor: ListPosition.Anchor?,
     onListAnchor: (ListPosition.Anchor?) -> Unit,
@@ -1451,6 +1458,7 @@ private fun SessionList(
                     session = session,
                     last = index == group.sessions.lastIndex,
                     onOpen = { onOpen(session) },
+                    onOpenReview = { onOpenReview(session, it) },
                     onRename = { onBeginRename(RenameTarget.Session(session.id)) },
                 )
             }
@@ -1705,7 +1713,13 @@ private fun WorkspaceHeader(
 
 /** One session: what it is doing, what it is called, and what it is doing it to. */
 @Composable
-private fun SessionRow(session: BridgeSession, last: Boolean, onOpen: () -> Unit, onRename: () -> Unit) {
+private fun SessionRow(
+    session: BridgeSession,
+    last: Boolean,
+    onOpen: () -> Unit,
+    onOpenReview: (Pane) -> Unit,
+    onRename: () -> Unit,
+) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1752,8 +1766,35 @@ private fun SessionRow(session: BridgeSession, last: Boolean, onOpen: () -> Unit
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
+                ReviewLabels(session, onOpen = onOpenReview)
             }
         }
+    }
+}
+
+/**
+ * The reviews waiting over a session, each a button that brings its pane here.
+ *
+ * One per pane, because the pane is what moves: two reviews on it arrive together. Nothing at all for a
+ * bridge that does not carry pages, which reports none.
+ */
+@Composable
+private fun ReviewLabels(session: BridgeSession, modifier: Modifier = Modifier, onOpen: (Pane) -> Unit) {
+    val openHere = stringResource(R.string.pane_open_a11y)
+    session.pages.filter { it.review }.distinctBy { it.pane }.forEach { page ->
+        AssistChip(
+            onClick = { onOpen(page.pane) },
+            label = {
+                Text(
+                    if (page.title.isEmpty()) stringResource(R.string.pane_open_untitled) else stringResource(R.string.pane_open_review, page.title),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            modifier = modifier
+                .testTag("$TAG_REVIEW_LABEL:${page.pane.wire}")
+                .semantics { onClick(label = openHere) { onOpen(page.pane); true } },
+        )
     }
 }
 
@@ -1897,6 +1938,7 @@ internal const val TAG_GROUP_COUNT = "agterm_group_count"
 /** The dot on a folded group holding a session that is waiting on the owner. */
 internal const val TAG_GROUP_ATTENTION = "agterm_group_attention"
 /** One session's state dot. */
+internal const val TAG_REVIEW_LABEL = "agterm_review_label"
 internal const val TAG_STATUS_DOT = "agterm_status_dot"
 /** The connection row's live dot and its address line. */
 internal const val TAG_CONNECTED_DOT = "agterm_connected_dot"

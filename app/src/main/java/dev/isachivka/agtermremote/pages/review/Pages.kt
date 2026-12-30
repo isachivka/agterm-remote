@@ -46,7 +46,8 @@ sealed interface PageServeFrame {
                 "end" -> End(id)
                 "failure" -> Failure(id, s("error").orEmpty())
                 "reply" -> Reply(id, s("response") ?: return null)
-                "review.push" -> runCatching { ReviewJson.push(Base64.getDecoder().decode(s("data").orEmpty())) }.getOrNull()?.let { Review(id, it) }
+                // a push a newer agterm added says nothing here; it is no reason to end the channel
+                "review.push" -> runCatching { ReviewJson.push(Base64.getDecoder().decode(s("data").orEmpty())) }.getOrNull()?.let { Review(id, it) } ?: Other(id, kind)
                 null -> null
                 else -> Other(id, kind)
             }

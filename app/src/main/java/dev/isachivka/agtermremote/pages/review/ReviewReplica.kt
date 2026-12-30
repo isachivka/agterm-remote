@@ -51,6 +51,15 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
     private var asked: String? = null
     private var ending = false
     private var ended = false
+    /** How the review was ended from here. [confirmed] is false when that was sent and no answer came: it may or may not have ended. */
+    class Outcome(val exit: ReviewExit, val confirmed: Boolean)
+    var outcome: Outcome? = null; private set
+    /** Why the last try to end the review failed; a screen made since then has not heard of it. */
+    private var exitFailure: ReviewFailure? = null
+    /** Known once [finish] is over: the text typed last may not have arrived. */
+    var textMissing = false; private set
+    /** Known once [finish] is over: the review was being ended when its screen went, and that failed. */
+    var exitDropped = false; private set
     /** [exit] is running: it outlives the page. */
     private var exiting: CompletableDeferred<Unit>? = null
     private var closing = false
@@ -72,7 +81,7 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
         var draft = s.draft
         sending?.let { draft = draft.applying(it) }
         waiting.forEach { draft = draft.applying(it) }
-        val problem = refusal?.let(Problem::Refused) ?: Problem.MayBeLost.takeIf { lossy || s.review.id in ReviewLosses.ids.value }
+        val problem = (refusal ?: exitFailure)?.let(Problem::Refused) ?: Problem.MayBeLost.takeIf { lossy || s.review.id in ReviewLosses.ids.value }
         // the origin counts revisions: show the last confirmed one
         _view.value = ReviewView(draft.copy(revision = s.draft.revision), s.unsaved, problem, pause, sending != null || waiting.isNotEmpty(), s.away)
     }
@@ -153,6 +162,7 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
             is ReviewEdit.Reply -> ReviewFailure.Local(Why.TOO_LONG)
         }
         refusal = null
+        exitFailure = null
         lossy = false
         ReviewLosses.clear(review.id)
         waiting.removeAll { it.item == checked.item }
@@ -179,6 +189,7 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
             Why.TOO_LONG -> "the text is too long"
             Why.UNREADABLE -> "the reviewed text cannot be read"
             Why.NO_ANSWER -> "The last text you typed may be missing"
+            Why.UNCONFIRMED -> "the end of the review was not confirmed"
         }
         else -> "the last change was not taken"
     }
@@ -191,6 +202,12 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
                 ReviewExit.SUBMIT -> submit()
                 ReviewExit.CANCEL -> cancel()
                 ReviewExit.LATER -> later()
+            }.also {
+                outcome = when {
+                    it == null -> Outcome(exit, confirmed = true)
+                    it is ReviewFailure.Local && it.why == Why.UNCONFIRMED -> Outcome(exit, confirmed = false)
+                    else -> null
+                }
             }
         } finally { done.complete(Unit) }
     }
@@ -215,7 +232,7 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
             s == null || waiting.isNotEmpty() -> ReviewFailure.Local(Why.GONE)
             outsideChanges != seen -> ReviewFailure.Stale(s.draft.revision)
             else -> failure(ReviewRequest.Submit(s.draft.revision)).also {
-                if (it is ReviewFailure.Stale) try { readState() } catch (_: IOException) {}
+                if (it is ReviewFailure.Stale || it is ReviewFailure.Local && it.why == Why.UNCONFIRMED) try { readState() } catch (_: IOException) {}
             }
         }
     }
@@ -226,8 +243,10 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
     // a finished review takes no more input
     private suspend fun ending(end: suspend () -> ReviewFailure?): ReviewFailure? {
         ending = true
+        exitFailure = null
         publish()
         val failure = end()
+        exitFailure = failure
         ended = failure == null
         if (failure != null) ending = false
         publish()
@@ -239,7 +258,9 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
     /** The screen is closed: send what is left, tell the origin that nothing more will come, and close the channel. */
     suspend fun finish() {
         // the origin takes the page away before its answer gets here
+        val pressed = exiting?.isActive == true
         exiting?.await()
+        exitDropped = pressed && !ended
         if (ended) return withContext(Dispatchers.IO) { client.close() }
         saveEditor()
         saveScreen = null
@@ -247,15 +268,19 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
         settled()
         val answer = flushAnswer()
         val id = state?.review?.id
-        if (!ended && id != null && answer != ReviewFlush.Saved && answer != ReviewFlush.Unsaved) ReviewLosses.note(id)
+        if (!ended && id != null && answer != ReviewFlush.Saved && answer != ReviewFlush.Unsaved) {
+            ReviewLosses.note(id)
+            textMissing = true
+        }
         ask(ReviewRequest.Flushed(null, answer))
         withContext(Dispatchers.IO) { client.close() }
     }
 
+    /** Only for what ends the review: it was sent, so without an answer it may have been done. */
     private suspend fun failure(request: ReviewRequest): ReviewFailure? = when (val r = ask(request)) {
         is ReviewReceipt.Done -> null
         is ReviewReceipt.Failed -> r.failure
-        null -> ReviewFailure.Local(Why.GONE)
+        null -> ReviewFailure.Local(Why.UNCONFIRMED)
     }
 
     /** null: there was no answer. */
@@ -302,6 +327,8 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
                 // we have already read a state newer than this edit: the edit is in it, and someone else's may lie on top
                 if (receipt.revision < state!!.draft.revision) return true
                 confirm(edit, unsaved = false)
+                // agterm takes edits only for a review that is open
+                outcome = null
                 if (state!!.draft.revision != receipt.revision) try { readState() } catch (_: IOException) {}
             }
             is ReviewReceipt.Failed -> when (val f = receipt.failure) {

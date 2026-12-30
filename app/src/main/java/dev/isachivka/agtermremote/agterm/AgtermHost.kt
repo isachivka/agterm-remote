@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,6 +22,9 @@ import kotlinx.coroutines.withContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.isachivka.agtermremote.pages.MissedNotice
+import dev.isachivka.agtermremote.pages.PaneScreen
+import dev.isachivka.agtermremote.pages.PaneVisitViewModel
 import dev.isachivka.agtermremote.pairing.PairedLaptop
 import dev.isachivka.agtermremote.pairing.PhoneIdentity
 
@@ -142,7 +146,30 @@ fun AgtermHost(
         return
     }
 
+    val visits: PaneVisitViewModel = viewModel(
+        factory = viewModelFactory { initializer { context.applicationContext.let { app -> PaneVisitViewModel { connect(app) } } } },
+    )
+    LifecycleStartEffect(visits) {
+        visits.visible()
+        onStopOrDispose { visits.hidden() }
+    }
+    MissedNotice(visits.notices, visits::read)
+    visits.visit?.let { visit ->
+        PaneScreen(
+            visit = visit,
+            onClose = {
+                visits.close()
+                // The label of a page that is over must not stay on its row.
+                sessions.refreshPages()
+            },
+            onAgain = { visits.again() },
+            modifier = modifier,
+        )
+        return
+    }
+
     AgtermScreen(
+        onOpenReview = { session, pane -> visits.open(session.id, pane) },
         onVoice = { session ->
             voiceSession.value = session
             voice.value = true

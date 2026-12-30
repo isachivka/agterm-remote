@@ -505,6 +505,32 @@
     <string name="page_stopped">The page stopped: the phone ran low on memory</string>
     <string name="page_load_failed">The page could not be loaded</string>
     <string name="page_reload">Reload</string>
+    <string name="page_open_browser">Open this link in the browser?</string>
+    <string name="page_open">Open</string>
+
+    <!-- A pane of the Mac while it is on this phone. Returning it ends nothing: what is open goes on there. -->
+    <string name="pane_return">Return to Mac</string>
+    <string name="pane_cancel_review">Cancel review</string>
+    <string name="pane_show">Show</string>
+    <string name="pane_again">Show it here again</string>
+    <string name="pane_open_review">Review: %1$s</string>
+    <string name="pane_open_untitled">Review</string>
+    <string name="pane_open_a11y">Open on this phone</string>
+    <string name="pane_review_sent">Your review reached the Mac</string>
+    <string name="pane_not_a_review">This version of the app shows only reviews. Return the page and open it on your Mac.</string>
+    <string name="pane_hidden">The page was hidden on your Mac.</string>
+    <string name="pane_returned">The page went back to your Mac. The notes you saved are still in it.</string>
+    <string name="pane_taken">This pane was taken back on your Mac. The page is open there.</string>
+    <string name="pane_session_closed">This session was closed on your Mac.</string>
+    <string name="pane_unsupported">This agterm cannot hand its pages to a phone. Update agterm on your Mac, or open the page there.</string>
+    <string name="pane_lost">agterm on your Mac stopped answering the bridge. Check that agterm is running, then try again.</string>
+    <string name="pane_empty">Nothing is open here any more. It was closed or answered on your Mac.</string>
+    <string name="pane_slow">The connection was too slow for this page. It went back to your Mac: open it there, or try again on a faster network.</string>
+    <string name="pane_text_missing">The last text you typed may not have reached your Mac. Open the review again and check your last note.</string>
+    <string name="pane_still_open">Your Mac did not end the review, so it is still open. Open it again and repeat what you pressed.</string>
+    <string name="pane_missed_title">Check your review</string>
+    <string name="pane_missed_ok">OK</string>
+    <string name="pane_unconfirmed">The connection went before your Mac confirmed. It may have ended the review: check it there, or open it here again.</string>
 
     <!-- A review of a document or a diff. review_js_* are the words of the page itself, assets/review. -->
     <string name="review_submit">Submit</string>
@@ -523,14 +549,15 @@
     <string name="review_discard_both">Discard notes and answers (%1$d)?</string>
     <string name="review_ending">Ending the review</string>
     <string name="review_moving">Moving to another screen</string>
-    <string name="review_may_be_lost">The last text you typed may be missing</string>
+    <string name="review_may_be_lost">The last text you typed may be missing. Check your last note.</string>
     <string name="review_unknown">No such review</string>
     <string name="review_was_submitted">The review was already submitted</string>
     <string name="review_was_cancelled">The review was already cancelled</string>
     <string name="review_stale">The review changed meanwhile</string>
     <string name="review_open">%1$s not answered: answer, or leave a note for the whole file saying why not</string>
     <string name="review_not_saved">The review could not be saved: %1$s</string>
-    <string name="review_gone">The connection to the review is gone</string>
+    <string name="review_unconfirmed">Your Mac did not confirm. The review may have ended: check it there before you try again.</string>
+    <string name="review_gone">The connection to the review is gone. Return it to your Mac and open it here again.</string>
     <string name="review_paused">The review takes no change now</string>
     <string name="review_too_long">The text is too long</string>
     <string name="review_unreadable">The reviewed text cannot be read</string>
