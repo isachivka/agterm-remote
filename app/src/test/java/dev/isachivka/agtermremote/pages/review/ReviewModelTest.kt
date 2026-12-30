@@ -140,6 +140,13 @@ class ReviewModelTest {
         assertEquals(ReviewExit.CANCEL, ended)
     }
 
+    @Test fun cancellingAPersonAlreadyAskedDoesNotAskAgain() {
+        model.open(Target.Note(second))
+        model.typed("half")
+        model.cancel(sure = true)
+        assertEquals(ReviewExit.CANCEL, ended)
+    }
+
     @Test fun nothingTypedIsCancelledAtOnce() {
         model.cancel()
         assertEquals(ReviewExit.CANCEL, ended)

@@ -9,11 +9,11 @@
 # The app pairs through its own screens and answers two pages and three reviews from their rows:
 #   - an HTML page with a form, opened without --js: its button sends the answer. The command waiting on the
 #     Mac must print it;
-#   - a Markdown file whose links work: drawn, then closed on the phone. agterm must have closed it;
+#   - a Markdown file whose links work: drawn, then ended on the phone. agterm must have closed it;
 #   - a document with a question: the second choice, the phone turned over, back to the Mac, again on the
 #     phone, submitted. The command waiting on the Mac must have that choice, by the user;
 #   - a diff: a note left unsaved in its editor by going back. agterm must have the note, and the review open;
-#   - a rendered HTML file: a note, then cancelled. agterm must say so.
+#   - a rendered HTML file: a note, closed and kept open, opened again, then ended. agterm must say so.
 # The verdict is the instrumentation's own AND what agterm says about each.
 set -euo pipefail
 
