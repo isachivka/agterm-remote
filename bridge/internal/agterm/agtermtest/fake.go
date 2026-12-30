@@ -33,6 +33,7 @@ type Fake struct {
 	mu       sync.Mutex
 	requests []Request
 	respond  func(Request) any
+	stream   func(Request, net.Conn)
 	ln       net.Listener
 }
 
@@ -67,9 +68,22 @@ func (f *Fake) serve() {
 	}
 }
 
+// Stream makes the fake adopt the connection of every request it answers ok to and that is one of the
+// two streaming commands, as the real one does: serve runs on its own goroutine and owns conn.
+func (f *Fake) Stream(serve func(Request, net.Conn)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stream = serve
+}
+
 func (f *Fake) handle(conn net.Conn) {
-	// One request, one response, then close — the real ControlServer's contract.
-	defer conn.Close()
+	// One request, one response, then close — the real ControlServer's contract, streams aside.
+	adopted := false
+	defer func() {
+		if !adopted {
+			conn.Close()
+		}
+	}()
 
 	dec := json.NewDecoder(conn)
 	var req Request
@@ -78,14 +92,20 @@ func (f *Fake) handle(conn net.Conn) {
 	}
 	f.mu.Lock()
 	f.requests = append(f.requests, req)
-	respond := f.respond
+	respond, stream := f.respond, f.stream
 	f.mu.Unlock()
 
-	out, err := json.Marshal(respond(req))
+	reply := respond(req)
+	out, err := json.Marshal(reply)
 	if err != nil {
 		return
 	}
 	_, _ = conn.Write(append(out, '\n'))
+	streams := req.Cmd == "zmx.present" || req.Cmd == "session.overlay.page.serve"
+	if m, ok := reply.(map[string]any); ok && m["ok"] == true && streams && stream != nil {
+		adopted = true
+		go stream(req, conn)
+	}
 }
 
 // Requests returns every request received so far.

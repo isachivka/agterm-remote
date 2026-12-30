@@ -412,6 +412,13 @@ type Session struct {
 	// whose second pane is merely collapsed on the Mac — and the phone can read a collapsed pane
 	// perfectly, so those two states must not look alike. See [Session.HasSplitPane].
 	Surfaces []Surface `json:"surfaces"`
+	// HTMLOverlays are the pages shown over this session, a review among them. Reviews are the
+	// reviews that BELONG to it, which may be shown over another session: only the title is read
+	// from there, and where a page is shown is always read from HTMLOverlays.
+	HTMLOverlays []HTMLOverlay `json:"htmlOverlays"`
+	Reviews      []Review      `json:"reviews"`
+	// Content is "page" for a row that is a page and has no terminal at all.
+	Content string `json:"content"`
 	// Split is agterm's own `isSplit`: **both panes are SHOWN**. This field was once removed
 	// because it was the wrong thing to DECIDE on, and is back because it is the right thing to
 	// REPORT. The two are not in tension.
@@ -485,6 +492,35 @@ type Surface struct {
 	// because "one pane" and "two panes, one hidden" produce very different column counts and
 	// looked identical in the record.
 	Visible bool `json:"visible"`
+	// PaneID is the pane's stable identity. Left and right trade places on a swap and this does not,
+	// so it is what a viewer names when it reports which pane it leads.
+	PaneID string `json:"paneID"`
+}
+
+// HTMLOverlay is one page over a session. Exactly one source field is set, except that a review of
+// text has Text too.
+type HTMLOverlay struct {
+	ID string `json:"id"`
+	// Pane is empty for a page over the whole session, which goes with the primary pane.
+	Pane     string          `json:"pane"`
+	Title    string          `json:"title"`
+	Review   string          `json:"review"`
+	File     string          `json:"file"`
+	URL      string          `json:"url"`
+	Image    string          `json:"image"`
+	Markdown string          `json:"markdown"`
+	Document string          `json:"document"`
+	PDF      string          `json:"pdf"`
+	Text     json.RawMessage `json:"text"`
+	Hidden   bool            `json:"hidden"`
+	// Replica marks a page shown here for another Mac, which is that Mac's to hand over.
+	Replica bool `json:"replica"`
+}
+
+// Review is a review a session holds.
+type Review struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
 }
 
 // HasSplitPane reports whether a second pane EXISTS — collapsed on the Mac or on screen, either way.

@@ -135,6 +135,7 @@ func main() {
 	parentPID := flag.Int("parent-pid", 0, "exit when this pid goes away; 0 disables")
 	agentListen := flag.String("agent-listen", "", "LAN ip:port for the agent door (MCP over HTTP, API keys); empty means no agent door")
 	agentAllow := flag.String("agent-allow", "", "comma-separated CIDRs the agent door accepts connections from; default loopback and RFC 1918")
+	pagesOn := flag.Bool("pages", false, "let a paired phone show the reviews and HTML pages open in agterm")
 	flag.Parse()
 
 	if *listen == "" || *stateDir == "" {
@@ -154,7 +155,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	if err := run(*listen, *advertise, *socket, *stateDir, *logPath, *lanCert, *lanKey, *parentPID, *agentListen, *agentAllow); err != nil {
+	if err := run(*listen, *advertise, *socket, *stateDir, *logPath, *lanCert, *lanKey, *parentPID, *agentListen, *agentAllow, *pagesOn); err != nil {
 		log.Fatalf("agterm-remote-bridge: %v", err)
 	}
 }
@@ -198,7 +199,7 @@ func checkLanFlags(lanCert, lanKey string) error {
 	return nil
 }
 
-func run(listenAddr, advertiseAddr, socketPath, stateDir, logPath string, lanCert, lanKey string, parentPID int, agentListen, agentAllow string) error {
+func run(listenAddr, advertiseAddr, socketPath, stateDir, logPath string, lanCert, lanKey string, parentPID int, agentListen, agentAllow string, pagesOn bool) error {
 	// The log first, so that everything below reports where the owner will look for it rather than
 	// on a stderr the parent may not be keeping.
 	if logPath != "" {
@@ -265,6 +266,9 @@ func run(listenAddr, advertiseAddr, socketPath, stateDir, logPath string, lanCer
 	// points-per-column line per display and the geometry to put back - no session name, no text.
 	client := agterm.New(socketPath)
 	handler := api.New(client, stateDir)
+	if pagesOn {
+		handler.EnablePages()
+	}
 
 	// The enrolment window.
 	//

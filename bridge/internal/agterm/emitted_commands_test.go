@@ -56,6 +56,15 @@ var emittable = map[string]string{
 	// the destructive siblings and are NOT here.
 	"zmx.list": "Styled screen, 2026-09-05: map a pane to its daemon. Read-only.",
 
+	// **THE VIEWER PAIR, 2026-12-30.** The owner asked for reviews and HTML pages on the phone, moved
+	// there live the way agterm's own iOS client does it. Both are streams rather than requests, and
+	// both are behind the bridge's -pages flag, off by default. What the phone may send over them is
+	// a second closed set, in internal/pages. One kind in it, a page's own bridge request, carries an
+	// agterm command this map does not name: agterm decodes it, refuses its own list, and runs the
+	// rest as it does for the same page on the Mac. The owner chose that over a narrower set.
+	"zmx.present":                "Pages on the phone, 2026-12-30: follow what agterm shows over one session.",
+	"session.overlay.page.serve": "Pages on the phone, 2026-12-30: claim a page agterm just offered.",
+
 	// **THE KEYMAP PAIR, 2026-09-20.** The owner asked for the way out of a tall fit to be a palette
 	// command the Mac side installs, so it is there whether or not the phone is in his hand.
 	//

@@ -34,6 +34,18 @@ What the design is meant to withstand, and what it is not:
 | A stolen phone | Holds a hardware-backed key it cannot export; the owner unpairs from the Mac |
 | A stolen laptop | Holds everything. Out of scope, as it is for any terminal on that machine |
 
+### What a page may do once pages are on
+
+The bridge can hand the reviews and HTML pages open in agterm to a paired phone. That is off unless the
+bridge is started with `-pages`, and nothing in the released apps starts it that way yet.
+
+While it is on, a page agterm hands over keeps the powers it has on the Mac. An HTML page can ask agterm
+to create sessions and type into them, and a page opened with `--js` can do so without a tap. That is
+wider than the bridge's own closed list of verbs, and it is deliberate: the page is the same page, from
+the same person. What the bridge holds is that such a request is passed on only for a page agterm is
+handing to that phone at that moment, over the pinned connection. The phone never receives the token
+that claims a page, and agterm applies its own limits to what a page may ask.
+
 ### A stolen laptop is explicitly out of scope
 
 Someone with the unlocked Mac already has the terminal, the shell and every key on the machine. This

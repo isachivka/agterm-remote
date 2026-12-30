@@ -62,6 +62,10 @@ const (
 	tagResize byte = 2
 	tagDetach byte = 3
 	tagInit   byte = 7
+	// agterm's own additions to zmx, in the daemons it does not call outdated: a managed client
+	// is told its role, and leads only by asking to.
+	tagRole   byte = 23
+	tagManage byte = 26
 )
 
 // ClaimInput is the one byte sequence this package ever puts on a pty. See the package comment.
@@ -126,6 +130,83 @@ type Hold struct {
 	// done is closed when the reader goroutine stops, and readErr says why.
 	done    chan struct{}
 	readErr error
+
+	// led and lost are a managed hold's role, as the daemon states it: led closes when it is first
+	// told it leads, lost when it is told somebody else does. Nil for a hold that is not managed.
+	led, lost chan struct{}
+}
+
+// ErrNotLed means the daemon took the connection and never said it leads.
+var ErrNotLed = errors.New("zmx daemon: the lead was not granted")
+
+// leadTimeout is how long OpenManaged waits for the daemon to state the role. The daemon answers in
+// the turn that reads Init, so this is a ceiling for one that has stopped.
+const leadTimeout = 3 * time.Second
+
+// OpenManaged takes the lead at size and returns once the daemon has CONFIRMED it.
+//
+// Open infers leadership from a write that succeeded, which is enough to size a pty and not enough
+// to tell agterm that its page may leave the Mac. This one is told, both ways: [Hold.Lost] closes when
+// the owner takes the pane back. It puts nothing on the pty, not even [ClaimInput].
+//
+// Only for a daemon of the zmx agterm ships today. An older one does not know the message, so the
+// role would never come.
+func OpenManaged(ctx context.Context, socketPath string, size Size) (*Hold, error) {
+	if err := size.valid(); err != nil {
+		return nil, err
+	}
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", socketPath)
+	if err != nil {
+		return nil, daemonErr(err)
+	}
+	h := &Hold{conn: conn, proto: ProtocolV1, held: size, done: make(chan struct{}),
+		led: make(chan struct{}), lost: make(chan struct{})}
+	go h.read()
+	const claimOnInit = 1
+	if err := h.write(append(frame(h.proto, tagManage, []byte{claimOnInit}), sizeFrames(h.proto, tagInit, size)...)); err != nil {
+		_ = h.Close()
+		return nil, err
+	}
+	select {
+	case <-h.led:
+		return h, nil
+	case <-h.done:
+		err = h.Err()
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-time.After(leadTimeout):
+		err = ErrNotLed
+	}
+	_ = h.Close()
+	return nil, err
+}
+
+// Lost closes when the daemon says another client leads. Nil, so never ready, for a hold from Open.
+func (h *Hold) Lost() <-chan struct{} { return h.lost }
+
+// noteRole applies a role change: a little-endian u32 generation, then the role. Run by the reader
+// alone, which is why the channels are closed without a lock.
+func (h *Hold) noteRole(payload []byte) {
+	if h.led == nil || len(payload) < 5 {
+		return
+	}
+	const leader = 1
+	switch {
+	case payload[4] == leader && !isClosed(h.led):
+		close(h.led)
+	case payload[4] != leader && isClosed(h.led) && !isClosed(h.lost):
+		close(h.lost)
+	}
+}
+
+func isClosed(c chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
 }
 
 // Open connects to the daemon at socketPath, introduces this client with Init(size), and claims
@@ -385,6 +466,15 @@ func (h *Hold) read() {
 			return
 		}
 		tag, n := header[0], int64(payloadLen(h.proto, header))
+		if tag == tagRole && n <= 64 {
+			payload := make([]byte, n)
+			if _, err := io.ReadFull(h.conn, payload); err != nil {
+				h.readErr = daemonErr(err)
+				return
+			}
+			h.noteRole(payload)
+			continue
+		}
 		if n > 0 {
 			if _, err := io.CopyN(io.Discard, h.conn, n); err != nil {
 				h.readErr = daemonErr(err)
