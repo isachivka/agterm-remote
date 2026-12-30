@@ -1561,6 +1561,18 @@ class AgtermSessions(
     }
 
     /**
+     * Reads again which pages are open, and nothing else about the screen: the owner is back from one of
+     * them, and its label may be out of date. An open session stays open.
+     */
+    fun refreshPages(): Job = scope.launch {
+        val watched = (_state.value as? AgtermUiState.Sessions)?.watching ?: return@launch refreshNow()
+        withConnection(onRefused = {}) {
+            val pages = it.sessions().sessions.firstOrNull { row -> row.id == watched.id }?.pages.orEmpty()
+            update { s -> s.copy(watching = s.watching?.let { w -> if (w.id == watched.id) w.copy(pages = pages) else w }) }
+        }
+    }
+
+    /**
      * Runs [block] against a live connection, turning every failure into a state.
      *
      * Returns false when the caller should stop — a failed poll must not keep retrying against a

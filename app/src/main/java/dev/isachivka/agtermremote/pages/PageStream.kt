@@ -2,6 +2,9 @@ package dev.isachivka.agtermremote.pages
 
 import dev.isachivka.agtermremote.wire.WireException
 import dev.isachivka.agtermremote.wire.WireFailure
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -56,8 +59,8 @@ sealed interface PageEvent {
     /** agterm asks the page to do something: reload, go back, scroll. */
     data class Command(val body: JSONObject) : PageEvent
 
-    /** One frame of the page's own channel: a piece of a file, an answer, a push. */
-    data class Served(val page: String, val offer: Int, val body: JSONObject) : PageEvent
+    /** One frame of the page's own channel, as agterm wrote it: a piece of a file, an answer, a push. */
+    data class Served(val page: String, val offer: Int, val body: String) : PageEvent
 
     /** The page's channel broke. agterm offers the page again if it still wants it here. */
     data class ChannelLost(val page: String, val offer: Int) : PageEvent
@@ -87,7 +90,7 @@ class PageStream internal constructor(
     fun next(): PageEvent {
         val line = reader.readLine() ?: throw WireException(WireFailure.CannotReach)
         return try {
-            event(JSONObject(line))
+            served(line) ?: event(JSONObject(line))
         } catch (e: JSONException) {
             throw WireException(WireFailure.Malformed, e)
         }
@@ -99,8 +102,11 @@ class PageStream internal constructor(
     /** Gives the pane and everything on it back to the Mac. */
     fun giveBack() = send(JSONObject().put("type", "return"))
 
-    /** Sends one request on the page's own channel. */
-    fun serve(page: OfferedPage, body: JSONObject) = send(about(page, "serve").put("body", body))
+    /**
+     * Sends one request on the page's own channel. [frame] is a JSON object, and it goes as it is:
+     * agterm limits a frame's length, and org.json would lengthen it by escaping every slash.
+     */
+    fun serve(page: OfferedPage, frame: String) = send(about(page, "serve").toString().dropLast(1) + ",\"body\":" + frame + "}")
 
     /** Reports what became of the page here, such as `page.state`. */
     fun report(page: OfferedPage, kind: String, body: JSONObject = JSONObject()) =
@@ -119,14 +125,25 @@ class PageStream internal constructor(
     private fun about(page: OfferedPage, type: String) =
         JSONObject().put("type", type).put("page", page.id).put("offer", page.offer)
 
-    private fun send(message: JSONObject) = synchronized(writer) {
-        writer.write((message.toString() + "\n").toByteArray(Charsets.UTF_8))
+    private fun send(message: JSONObject) = send(message.toString())
+
+    private fun send(line: String) = synchronized(writer) {
+        writer.write((line + "\n").toByteArray(Charsets.UTF_8))
         writer.flush()
+    }
+
+    /** A frame of a page's channel, read without org.json for the reason [serve] gives; null for any other line. */
+    private fun served(line: String): PageEvent? {
+        if (!line.startsWith(SERVED)) return null
+        val m = runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull() ?: return null
+        val body = m["body"] as? JsonObject ?: return null
+        val head = JSONObject(JsonObject(m - "body").toString())
+        return PageEvent.Served(head.optString("page"), head.optInt("offer"), body.toString())
     }
 
     private fun event(m: JSONObject): PageEvent = when (m.optString("type")) {
         "present" -> presented(m.optString("kind"), m.optJSONObject("body") ?: JSONObject())
-        "serve" -> m.optJSONObject("body")?.let { PageEvent.Served(m.optString("page"), m.optInt("offer"), it) }
+        "serve" -> m.optJSONObject("body")?.let { PageEvent.Served(m.optString("page"), m.optInt("offer"), it.toString()) }
             ?: PageEvent.Nothing
         "lost" -> PageEvent.ChannelLost(m.optString("page"), m.optInt("offer"))
         "end" -> PageEvent.Ended(ViewEnd.of(m.optString("reason")))
@@ -176,7 +193,10 @@ class PageStream internal constructor(
 
     companion object {
         /** What this build can draw. agterm keeps on the Mac what is not named here. */
-        val KINDS = listOf("ask.form", "ask.other")
+        val KINDS = listOf("ask.form", "ask.other", "page.content", "page.review")
+
+        /** How the bridge begins such a line. One that begins otherwise is read the slower way. */
+        private const val SERVED = "{\"type\":\"serve\""
 
         /** A quarter of the bridge's patience, so that one late beat does not end a page. */
         const val BEAT_EVERY_MS = 5_000L

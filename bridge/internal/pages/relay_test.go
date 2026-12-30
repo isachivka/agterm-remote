@@ -122,8 +122,18 @@ func start(t *testing.T, hello string) *rig {
 	})
 	mine, theirs := net.Pipe()
 	r.phone = follow(mine)
-	t.Cleanup(func() { mine.Close() })
+	over := make(chan struct{})
+	// The view goes with its test, or it reads the limits the next one is changing.
+	t.Cleanup(func() {
+		mine.Close()
+		select {
+		case <-over:
+		case <-time.After(wait):
+			t.Error("the view outlived its phone")
+		}
+	})
 	go func() {
+		defer close(over)
 		r.reason <- View{Client: agterm.New(r.fake.Path), Lead: r.lead, Session: session, PaneID: paneID,
 			Kinds: []string{"page.review", "overlay.request"}}.Run(context.Background(), theirs)
 	}()

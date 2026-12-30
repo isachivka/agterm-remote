@@ -23,6 +23,8 @@ plugins {
     alias(libs.plugins.android.application)
     // Still required with built-in Kotlin: enabling Compose needs the Compose compiler plugin.
     alias(libs.plugins.kotlin.compose)
+    // Writes the serializers of the @Serializable types in pages/review.
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -178,6 +180,10 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.compose)
     implementation(libs.okhttp)
+    // The JSON of a review (pages/review). Everything else here reads JSON with the platform's org.json.
+    implementation(libs.kotlinx.serialization.json)
+    // The message listener between the review page and the app, bound to that page's own origin.
+    implementation(libs.androidx.webkit)
     debugImplementation(libs.androidx.ui.tooling)
 
     // Unit tests, JVM only.

@@ -106,7 +106,7 @@ class PaneViewTest {
             say("""{"type":"present","kind":"page.request","body":{"page":"P","offer":$offer,"source":{"review":{}}}}""")
         }
         val page = withTimeout(WAIT) { view.state.first { it.pages.singleOrNull()?.offer == 4 } }.pages.single()
-        stream.serve(page, JSONObject().put("id", 1).put("kind", "resource").put("path", "state"))
+        stream.serve(page, """{"id":1,"kind":"resource","path":"state"}""")
         val sent = hear()
         assertEquals(4, sent.getInt("offer"))
         assertEquals("state", sent.getJSONObject("body").getString("path"))

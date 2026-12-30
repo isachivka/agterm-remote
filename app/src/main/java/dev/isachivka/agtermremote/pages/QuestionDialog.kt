@@ -44,6 +44,7 @@ import kotlinx.coroutines.delay
 const val TAG_QUESTION = "question"
 const val TAG_QUESTION_INPUT = "question-input"
 const val TAG_QUESTION_SENT = "question-sent"
+const val TAG_QUESTION_RETURN = "question-return"
 
 /**
  * One question from `agtermctl ask`, answered by its own buttons and by nothing else.
@@ -53,9 +54,18 @@ const val TAG_QUESTION_SENT = "question-sent"
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun QuestionDialog(asked: Asked, onAnswer: (Question, Answer) -> Unit) {
+fun QuestionDialog(
+    asked: Asked,
+    /** What was typed into it before, by a screen that is gone. */
+    kept: Draft? = null,
+    onDraft: (Draft) -> Unit = {},
+    /** Leave the question to the Mac. */
+    onReturn: (() -> Unit)? = null,
+    onAnswer: (Question, Answer) -> Unit,
+) {
     val question = asked.question
-    var draft by remember(question) { mutableStateOf(Draft.of(question)) }
+    var draft by remember(question) { mutableStateOf(kept ?: Draft.of(question)) }
+    val change = { d: Draft -> draft = d; onDraft(d) }
 
     Dialog(
         onDismissRequest = {},
@@ -77,8 +87,8 @@ fun QuestionDialog(asked: Asked, onAnswer: (Question, Answer) -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    question.input?.let { InputField(it, draft, !asked.sent) { d -> draft = d } }
-                    question.choices?.let { ChoiceRows(it, draft, !asked.sent) { d -> draft = d } }
+                    question.input?.let { InputField(it, draft, !asked.sent, change) }
+                    question.choices?.let { ChoiceRows(it, draft, !asked.sent, change) }
                 }
                 if (asked.sent) {
                     Text(
@@ -97,6 +107,9 @@ fun QuestionDialog(asked: Asked, onAnswer: (Question, Answer) -> Unit) {
                             AnswerButton(question, button, question.answer(button.id, draft)) { onAnswer(question, it) }
                         }
                     }
+                }
+                if (onReturn != null) {
+                    TextButton(onReturn, Modifier.padding(top = 4.dp).testTag(TAG_QUESTION_RETURN)) { Text(stringResource(R.string.pane_return)) }
                 }
             }
         }
