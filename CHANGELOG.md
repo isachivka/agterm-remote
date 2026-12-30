@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.1](https://github.com/isachivka/agterm-remote/compare/v0.17.0...v0.17.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **app:** let a review be closed on the phone without ending it ([#152](https://github.com/isachivka/agterm-remote/issues/152)) ([bf79ba5](https://github.com/isachivka/agterm-remote/commit/bf79ba5333090094be6b2b44fe84acc6e6381979))
+
 ## [0.17.0](https://github.com/isachivka/agterm-remote/compare/v0.16.0...v0.17.0) (2026-12-30)
 
 
