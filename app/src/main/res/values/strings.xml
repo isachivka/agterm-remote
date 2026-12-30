@@ -505,6 +505,12 @@
     <string name="page_stopped">The page stopped: the phone ran low on memory</string>
     <string name="page_load_failed">The page could not be loaded</string>
     <string name="page_reload">Reload</string>
+    <string name="page_back">Back</string>
+    <string name="page_forward">Forward</string>
+    <string name="page_failed_because">%1$s. Reload the page, or return it and open it on your Mac.</string>
+    <string name="page_bad_certificate">This site\'s certificate cannot be trusted. Return the page and open it on your Mac.</string>
+    <string name="page_leads_away">This address leads to another site. Open that site in the browser, or return the page and open it on your Mac.</string>
+    <string name="page_unread">Your Mac did not hand the file over: it was moved or is outside the page\'s folder. Return the page and check the file on your Mac.</string>
     <string name="page_open_browser">Open this link in the browser?</string>
     <string name="page_open">Open</string>
 
@@ -515,9 +521,13 @@
     <string name="pane_again">Show it here again</string>
     <string name="pane_open_review">Review: %1$s</string>
     <string name="pane_open_untitled">Review</string>
+    <string name="pane_open_page">Page: %1$s</string>
+    <string name="pane_open_page_untitled">Page</string>
+    <string name="pane_close_page">Close page</string>
+    <string name="pane_answer_sent">Your answer reached the Mac</string>
     <string name="pane_open_a11y">Open on this phone</string>
     <string name="pane_review_sent">Your review reached the Mac</string>
-    <string name="pane_not_a_review">This version of the app shows only reviews. Return the page and open it on your Mac.</string>
+    <string name="pane_cannot_draw">This version of the app cannot show this kind of page. Return it and open it on your Mac.</string>
     <string name="pane_hidden">The page was hidden on your Mac.</string>
     <string name="pane_returned">The page went back to your Mac. The notes you saved are still in it.</string>
     <string name="pane_taken">This pane was taken back on your Mac. The page is open there.</string>
@@ -528,9 +538,9 @@
     <string name="pane_slow">The connection was too slow for this page. It went back to your Mac: open it there, or try again on a faster network.</string>
     <string name="pane_text_missing">The last text you typed may not have reached your Mac. Open the review again and check your last note.</string>
     <string name="pane_still_open">Your Mac did not end the review, so it is still open. Open it again and repeat what you pressed.</string>
-    <string name="pane_missed_title">Check your review</string>
+    <string name="pane_missed_title">Check your answer</string>
     <string name="pane_missed_ok">OK</string>
-    <string name="pane_unconfirmed">The connection went before your Mac confirmed. It may have ended the review: check it there, or open it here again.</string>
+    <string name="pane_unconfirmed">The connection ended before your Mac confirmed. What you sent may have arrived: check it there, or open it here again.</string>
 
     <!-- A review of a document or a diff. review_js_* are the words of the page itself, assets/review. -->
     <string name="review_submit">Submit</string>

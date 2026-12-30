@@ -451,6 +451,8 @@ public final class BridgeProcess: @unchecked Sendable {
             // zero: a bridge outliving its parent holds the owner's exposed port with no user
             // interface left anywhere that could close it.
             "--parent-pid", String(parentPID),
+            // The reviews and pages open in agterm, for a phone that asks. See SECURITY.md, "What a page may do".
+            "--pages",
         ]
         // No scheme flag and no on-link flag: the bridge serves TLS and plain HTTP on its one port,
         // decided per connection, and the phone tries TLS first. Nothing about the network is

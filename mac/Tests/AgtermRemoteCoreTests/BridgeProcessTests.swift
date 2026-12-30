@@ -217,6 +217,7 @@ struct BridgeProcessTests {
         #expect(launcher.arguments.contains("0.0.0.0:8443"))
         #expect(launcher.arguments.contains("--parent-pid"))
         #expect(launcher.arguments.contains(String(ProcessInfo.processInfo.processIdentifier)))
+        #expect(launcher.arguments.contains("--pages"))
         // `.starting`, and this is the assertion that changed: a spawned pid is not a running bridge.
         // It becomes `.running` when the child announces a bound listener, which this launcher's
         // child has not done.

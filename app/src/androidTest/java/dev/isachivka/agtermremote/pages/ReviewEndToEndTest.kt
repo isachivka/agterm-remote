@@ -13,6 +13,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.isachivka.agtermremote.MainActivity
 import dev.isachivka.agtermremote.pages.review.TAG_REVIEW_WEB
+import dev.isachivka.agtermremote.pages.web.TAG_PAGE_WEB
 import dev.isachivka.agtermremote.ui.nav.pairWith
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -40,13 +41,27 @@ class ReviewEndToEndTest {
         val diff = arguments.getString("diff")
         val html = arguments.getString("html")
         assumeTrue("no pairing code or reviews; see scripts/review-end-to-end.sh", listOf(code, title, diff, html).none { it == null })
+        val page = arguments.getString("page")
+        val notes = arguments.getString("notes")
+        assumeTrue("no pages; see scripts/review-end-to-end.sh", page != null && notes != null)
         compose.pairWith(code!!)
+
+        // A page's own button answers the command that opened it, and the page is over on both sides.
+        open(page!!, TAG_PAGE_WEB)
+        onPage("(() => { const b = document.querySelector('form button'); if (!b) return false; document.querySelector('form input').value = 'from the phone'; b.click(); return true })()")
+        compose.waitUntil(WAIT) { there("agterm_list") }
 
         // Left in the middle of a word: nothing but leaving hands it over.
         open(diff!!)
         onPage("document.querySelectorAll('.row.added').length > 0")
         noteTheFile("typed on the phone")
         compose.onNodeWithTag(TAG_PANE_RETURN).performClick()
+
+        // Markdown whose links work is a kind of page of its own to agterm. Closed here, it is closed on the Mac.
+        open(notes!!, TAG_PAGE_WEB)
+        onPage("document.querySelector('#agterm-page h1')?.textContent === 'Rendered notes'")
+        compose.onNodeWithTag(TAG_PANE_CLOSE).performClick()
+        compose.waitUntil(WAIT) { there("agterm_list") }
 
         // Cancelling asks once more, because there is a note to lose.
         open(html!!)
@@ -82,13 +97,13 @@ class ReviewEndToEndTest {
 
     private fun there(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
 
-    private fun open(title: String) {
+    private fun open(title: String, web: String = TAG_REVIEW_WEB) {
         val label = hasText(title, substring = true)
         compose.waitUntil(WAIT) {
             runCatching { compose.onNodeWithTag("agterm_list").performScrollToNode(label) }.isSuccess
         }
         compose.onNode(label).performClick()
-        compose.waitUntil(WAIT) { there(TAG_REVIEW_WEB) }
+        compose.waitUntil(WAIT) { there(web) }
     }
 
     /** Repeats [js] on the page until it says true. Through [compose], because the page is not drawn without it. */

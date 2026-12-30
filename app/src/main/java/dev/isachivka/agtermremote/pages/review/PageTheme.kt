@@ -22,7 +22,14 @@ data class PageColors(val background: String, val foreground: String, val dark: 
 }
 
 /** What the WebView says about loading; agterm hears it as `page.state`. */
-data class WebLoad(val load: String, val title: String? = null, val error: String? = null)
+data class WebLoad(
+    val load: String,
+    val title: String? = null,
+    val error: String? = null,
+    val address: String? = null,
+    val canGoBack: Boolean = false,
+    val canGoForward: Boolean = false,
+)
 
 /** Without this AndroidView gives WRAP_CONTENT, and the WebView then takes the page's `vh` for zero. */
 internal fun fillParent() = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
@@ -34,7 +41,9 @@ internal fun forbidden() = WebResourceResponse("text/plain", "utf-8", 403, "Forb
 private fun Color.hex() = "#%06x".format(toArgb() and 0xffffff)
 
 @Composable
-fun pageColors(): PageColors {
+fun pageColors(own: String? = null): PageColors {
+    // a background given to the page, and a text colour that can be read on it
+    if (own != null) return PageTheme.isDark(own).let { PageColors(own, if (it) "#ffffff" else "#000000", it) }
     val background = MaterialTheme.colorScheme.background.hex()
     return PageColors(background, MaterialTheme.colorScheme.onBackground.hex(), PageTheme.isDark(background))
 }

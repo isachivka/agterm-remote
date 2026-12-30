@@ -6,7 +6,10 @@
 # agterm sessions of its own, created in the background and closed at the end, and starts a bridge from
 # this tree on loopback with a scratch state directory; the installed bridge is not touched.
 #
-# The app pairs through its own screens and answers three reviews from their rows:
+# The app pairs through its own screens and answers two pages and three reviews from their rows:
+#   - an HTML page with a form, opened without --js: its button sends the answer. The command waiting on the
+#     Mac must print it;
+#   - a Markdown file whose links work: drawn, then closed on the phone. agterm must have closed it;
 #   - a document with a question: the second choice, the phone turned over, back to the Mac, again on the
 #     phone, submitted. The command waiting on the Mac must have that choice, by the user;
 #   - a diff: a note left unsaved in its editor by going back. agterm must have the note, and the review open;
@@ -22,6 +25,8 @@ PACKAGE=dev.isachivka.agtermremote
 TITLE="Phone review $$"
 DIFF="Phone diff $$"
 HTML="Phone page $$"
+PAGE="Phone form $$"
+NOTES="Phone notes $$"
 
 (cd "$ROOT/bridge" && go build -o "$STATE.bridge" ./cmd/agterm-remote-bridge)
 rm -rf "$STATE" && mkdir -p "$STATE" && chmod 700 "$STATE"
@@ -30,6 +35,8 @@ new_session() { agtermctl session new --no-select --name "review-end-to-end" --c
 SESSION="$(new_session)"
 DIFF_SESSION="$(new_session)"
 HTML_SESSION="$(new_session)"
+PAGE_SESSION="$(new_session)"
+NOTES_SESSION="$(new_session)"
 BRIDGE=""
 . "$ROOT/scripts/lib/keep-keymap.sh"
 keep_keymap "$STATE/keymap.before"
@@ -37,7 +44,7 @@ keep_keymap "$STATE/keymap.before"
 finish() {
     [ -z "$BRIDGE" ] || { kill "$BRIDGE" 2>/dev/null; wait "$BRIDGE" 2>/dev/null; } || true
     restore_keymap
-    for s in "$SESSION" "$DIFF_SESSION" "$HTML_SESSION"; do agtermctl session close --target "$s" >/dev/null 2>&1 || true; done
+    for s in "$SESSION" "$DIFF_SESSION" "$HTML_SESSION" "$PAGE_SESSION" "$NOTES_SESSION"; do agtermctl session close --target "$s" >/dev/null 2>&1 || true; done
 }
 trap finish EXIT
 
@@ -47,6 +54,11 @@ cat > "$STATE/cards.json" <<'JSON'
   "options": [{"label": "sqlite", "description": "one more file to back up"}, {"label": "memory"}]}]
 JSON
 printf '<!doctype html><title>Page</title><h1>Rendered heading</h1><p>A paragraph.</p>\n' > "$STATE/page.html"
+cat > "$STATE/$PAGE.html" <<EOF
+<!doctype html><title>$PAGE</title><h1>A question</h1>
+<form data-agterm="session.overlay.submit"><input name="value"> <button>Send</button></form>
+EOF
+printf '# Rendered notes\n\n[more](more.md)\n' > "$STATE/$NOTES.md"
 mkdir "$STATE/repo"
 (
     cd "$STATE/repo"
@@ -62,6 +74,9 @@ agtermctl review open "$STATE/plan.md" --cards "$STATE/cards.json" --title "$TIT
     > "$STATE/answer.json" 2> "$STATE/review.err" &
 WAITING=$!
 DIFF_ID="$(cd "$STATE/repo" && agtermctl review open --diff HEAD --title "$DIFF" --target "$DIFF_SESSION")"
+agtermctl session overlay open --html "$STATE/$PAGE.html" --block --target "$PAGE_SESSION" > "$STATE/page.json" 2> "$STATE/page.err" &
+PAGE_WAITING=$!
+agtermctl session overlay open --markdown "$STATE/$NOTES.md" --navigation --target "$NOTES_SESSION" >/dev/null
 HTML_ID="$(agtermctl review open "$STATE/page.html" --render --title "$HTML" --target "$HTML_SESSION")"
 
 "$STATE.bridge" --pages --listen "127.0.0.1:$PORT" --advertise "127.0.0.1:$PORT" --state-dir "$STATE" --log "$STATE/bridge.log" &
@@ -91,9 +106,15 @@ OUT="$STATE/instrument.txt"
 "$ADB" shell am instrument -w -r \
     -e class "$PACKAGE.pages.ReviewEndToEndTest" \
     -e pairingCode "$CODE" \
-    -e review "'$TITLE'" -e diff "'$DIFF'" -e html "'$HTML'" \
+    -e review "'$TITLE'" -e diff "'$DIFF'" -e html "'$HTML'" -e page "'$PAGE'" -e notes "'$NOTES'" \
     "$PACKAGE.test/androidx.test.runner.AndroidJUnitRunner" > "$OUT" 2>&1 || true
 "$ROOT/scripts/lib/instrumentation-verdict.sh" "$OUT" 1 reviewsAreNotedReturnedCancelledAndSubmitted
+
+wait "$PAGE_WAITING" || { echo "the command that opened the page says it was not answered" >&2; cat "$STATE/page.json" "$STATE/page.err" >&2; exit 1; }
+grep -q "from the phone" "$STATE/page.json" || { echo "the page's answer is not what the phone sent" >&2; cat "$STATE/page.json" >&2; exit 1; }
+echo "the command that opened the page got the answer typed on the phone"
+if agtermctl tree --json | grep -q "$NOTES.md"; then echo "the Markdown page closed on the phone is still open in agterm" >&2; exit 1; fi
+echo "the Markdown page closed on the phone is closed in agterm"
 
 wait "$WAITING" || { echo "the waiting command says the review was not submitted" >&2; exit 1; }
 python3 - "$STATE/answer.json" <<'PY'

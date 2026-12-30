@@ -18,6 +18,8 @@
   complete a handshake. A broken state wearing a working one's clothes is worse than an unpaired one,
   which at least tells the owner what to do.
 
+  The WebView's directory holds the cookies of pages opened from the laptop, logins among them.
+
   This is the file that applies here: android:dataExtractionRules is used from API 31 and minSdk is
   34. BackupRulesTest fails if any exclusion is removed.
 -->
@@ -26,10 +28,12 @@
         <exclude domain="file" path="datastore" />
         <exclude domain="file" path="pairing" />
         <exclude domain="file" path="asked-for-camera" />
+        <exclude domain="root" path="app_webview" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="datastore" />
         <exclude domain="file" path="pairing" />
         <exclude domain="file" path="asked-for-camera" />
+        <exclude domain="root" path="app_webview" />
     </device-transfer>
 </data-extraction-rules>

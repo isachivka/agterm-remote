@@ -3,9 +3,9 @@
 
     <!--
       The only thing this app does over the network: reach the laptop the owner paired it with, at the
-      address that arrived in the pairing code. Nothing else. There is no analytics endpoint, no crash
-      reporter, no update check and no server of this project's own - the far end is a machine
-      belonging to the person holding the phone.
+      address that arrived in the pairing code. The one exception is a web page the owner opens from
+      that laptop: a link, or an HTML file that refers to other servers, is loaded by the WebView. There
+      is no analytics endpoint, no crash reporter, no update check and no server of this project's own.
 
       The outer hop may be cleartext and the inner one is pinned mTLS to the bridge inside it. That
       is not a weakening: the bridge terminates no TLS of its own, so what this app opens is an HTTP

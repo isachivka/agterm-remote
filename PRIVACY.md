@@ -13,11 +13,24 @@ account. The project receives no app telemetry. Your chosen agents and speech to
 
 ## Where data goes instead
 
-The Android app talks to **one** machine: the computer the person using it chooses, running the
+Apart from the pages described below, the Android app talks to **one** machine: the computer the person using it chooses, running the
 macOS half of this same project, at an address that person supplies. That connection is mutually
 authenticated with certificates the two devices exchange once, during pairing, and nothing else can
 read it. The author has no access to that machine, to that connection, or to anything carried over
 it.
+
+## Pages opened from the Mac
+
+When you open a review or a page from agterm on the phone, its contents come over the same paired connection.
+Two kinds of page can reach other servers, and only while you have them open. A web address opened in agterm
+with `--url` is loaded by the phone directly, so that site sees the phone's network address as it would in a
+browser. An HTML file may refer to pictures, styles or scripts on other servers, and the phone loads those the
+same way. The app sends such servers nothing of its own.
+
+A page's cookies and data are erased when the page leaves the phone. If the app is stopped while a page is open,
+they are erased the next time it opens one. Pages opened with `--persistent` keep theirs in the app's private
+storage until you clear the app's data or uninstall it. On a phone with an old Android System WebView all pages
+share one store, and closing any page erases all of it.
 
 ## Optional voice
 
@@ -34,6 +47,7 @@ Agterm reads new public assistant messages from the selected local session log f
 - **The paired computer's certificate fingerprint and address**, so the phone knows which machine it
   is allowed to talk to.
 - **A small amount of interface state**, such as which workspaces are collapsed.
+- **Cookies and data of web pages** opened from the Mac with `--persistent`.
 
 All of it lives in the app's private storage. Uninstalling the app destroys all of it, including the
 key, which is why an uninstall means pairing again.
@@ -48,8 +62,8 @@ key, which is why an uninstall means pairing again.
 - **Camera** — to read the pairing QR code, and for nothing else. Frames are analysed in memory as
   they arrive and are never written to storage or transmitted. The permission is optional: the same
   code can be pasted as text instead, and the app works without ever being granted the camera.
-- **Internet** — to reach the computer the person paired with, at the address they supplied. No other
-  destination is ever contacted.
+- **Internet** — to reach the computer the person paired with, at the address they supplied, and to load a web
+  page opened from that computer. No other destination is ever contacted.
 
 ## Children
 

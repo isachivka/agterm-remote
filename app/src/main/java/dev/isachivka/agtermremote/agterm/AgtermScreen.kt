@@ -1773,7 +1773,7 @@ private fun SessionRow(
 }
 
 /**
- * The reviews waiting over a session, each a button that brings its pane here.
+ * The reviews and pages open over a session, each a button that brings its pane here.
  *
  * One per pane, because the pane is what moves: two reviews on it arrive together. Nothing at all for a
  * bridge that does not carry pages, which reports none.
@@ -1781,12 +1781,15 @@ private fun SessionRow(
 @Composable
 private fun ReviewLabels(session: BridgeSession, modifier: Modifier = Modifier, onOpen: (Pane) -> Unit) {
     val openHere = stringResource(R.string.pane_open_a11y)
-    session.pages.filter { it.review }.distinctBy { it.pane }.forEach { page ->
+    // One label opens the whole pane. A review names it, because a command is waiting for one.
+    session.pages.sortedByDescending { it.review }.distinctBy { it.pane }.forEach { page ->
+        val (untitled, titled) = if (page.review) R.string.pane_open_untitled to R.string.pane_open_review
+            else R.string.pane_open_page_untitled to R.string.pane_open_page
         AssistChip(
             onClick = { onOpen(page.pane) },
             label = {
                 Text(
-                    if (page.title.isEmpty()) stringResource(R.string.pane_open_untitled) else stringResource(R.string.pane_open_review, page.title),
+                    if (page.title.isEmpty()) stringResource(untitled) else stringResource(titled, page.title),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
