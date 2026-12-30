@@ -1,10 +1,12 @@
 package dev.isachivka.agtermremote.agterm
 
+import dev.isachivka.agtermremote.pages.PageStream
 import dev.isachivka.agtermremote.pairing.ConnectionProfile
 import dev.isachivka.agtermremote.wire.TlsDriver
 import dev.isachivka.agtermremote.wire.WebSocketStream
 import dev.isachivka.agtermremote.wire.WireException
 import dev.isachivka.agtermremote.wire.WireFailure
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -74,6 +76,7 @@ class BridgeConnection private constructor(
                     // decode to Idle. Anything unrecognised does too; see statusFromWire, where that
                     // is a decision rather than a fallback.
                     status = statusFromWire(it.optString("status")),
+                    pages = it.optJSONArray("pages").pages(),
                 )
             }
         }
@@ -98,6 +101,24 @@ class BridgeConnection private constructor(
             fitColumns = reply.optInt("columns"),
             fitRows = reply.optInt("rows"),
         )
+    }
+
+    /**
+     * Takes one pane from the laptop to show its reviews and pages here, and gives this connection to
+     * them: nothing else may be asked on it afterwards.
+     *
+     * A bridge that does not carry pages refuses the verb by name, as [BridgeRefused], and one that
+     * cannot take this pane says what to do about it in the same way.
+     */
+    fun viewPages(sessionId: String, pane: Pane): PageStream {
+        exchange(
+            JSONObject()
+                .put("verb", "page.view")
+                .put("session", sessionId)
+                .put("pane", pane.wire)
+                .put("kinds", JSONArray(PageStream.KINDS)),
+        )
+        return PageStream(reader, writer, this)
     }
 
     /**
@@ -593,6 +614,19 @@ class BridgeConnection private constructor(
         }
         return reply
     }
+
+    /** Absent from a bridge that does not carry pages, which is the same as a session with none. */
+    private fun JSONArray?.pages(): List<SessionPage> =
+        if (this == null) emptyList() else (0 until length()).mapNotNull { i ->
+            optJSONObject(i)?.let {
+                SessionPage(
+                    id = it.optString("id"),
+                    review = it.optString("kind") == "review",
+                    pane = if (it.optString("pane") == Pane.Right.wire) Pane.Right else Pane.Left,
+                    title = it.optString("title"),
+                )
+            }
+        }
 
     private fun malformed() = WireException(WireFailure.Malformed)
 
