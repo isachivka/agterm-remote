@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/isachivka/agterm-remote/compare/v0.16.0...v0.17.0) (2026-12-30)
+
+
+### Features
+
+* open and answer agterm reviews and pages on the phone ([#150](https://github.com/isachivka/agterm-remote/issues/150)) ([94b7e17](https://github.com/isachivka/agterm-remote/commit/94b7e171e88dd2b8cff782f12014bc268da01977))
+
 ## [0.16.0](https://github.com/isachivka/agterm-remote/compare/v0.15.1...v0.16.0) (2026-12-27)
 
 
