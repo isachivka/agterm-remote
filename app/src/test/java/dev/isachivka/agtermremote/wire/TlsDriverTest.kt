@@ -162,6 +162,29 @@ class TlsDriverTest {
         }
     }
 
+    /**
+     * Two writers and a reader at once, which is what a stream of pages does and a request never did.
+     *
+     * TLS numbers its records as they are made, so two made in one order and sent in another end the
+     * connection with a MAC error.
+     */
+    @Test
+    fun `writers on two threads do not break the stream under a reader`() {
+        val port = startServer()
+        val (driver, socket) = connect(port)
+        socket.use {
+            val each = 300
+            val writers = listOf('a', 'b').map { letter ->
+                thread { repeat(each) { driver.output.write("$letter\n".toByteArray()) } }
+            }
+            val reader = driver.input.bufferedReader()
+            val got = List(2 * each) { reader.readLine() }
+            writers.forEach { it.join() }
+            assertEquals(each, got.count { it == "a" })
+            assertEquals(each, got.count { it == "b" })
+        }
+    }
+
     // --- The identity is wrong, at the type level ------------------------------------------------
 
     @Test

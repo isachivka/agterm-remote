@@ -93,7 +93,10 @@ internal class TlsDriver private constructor(
         override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
 
         override fun write(b: ByteArray, off: Int, len: Int) {
-            val source = ByteBuffer.wrap(b, off, len)
+            synchronized(transportOut) { writeRecords(ByteBuffer.wrap(b, off, len)) }
+        }
+
+        private fun writeRecords(source: ByteBuffer) {
             // A caller's payload can exceed one TLS record, so wrap until the source is drained
             // rather than assuming one call suffices. This is the write half of the straddle case.
             while (source.hasRemaining()) {
@@ -118,6 +121,11 @@ internal class TlsDriver private constructor(
         }
     }
 
+    /**
+     * Called with [transportOut] locked, from the `wrap` on. A stream of pages writes from one thread
+     * while another reads, and the reader answers a key update itself: two records sent in another order
+     * than they were numbered in end the connection.
+     */
     private fun emit(buffer: ByteBuffer) {
         buffer.flip()
         val bytes = ByteArray(buffer.remaining())
@@ -193,7 +201,7 @@ internal class TlsDriver private constructor(
      * built: a call whose outcome nobody reads cannot report that it did nothing, so the loop above
      * spins on a status that never changes.
      */
-    private fun handshakeWrap() {
+    private fun handshakeWrap() = synchronized(transportOut) {
         val out = ByteBuffer.allocate(engine.session.packetBufferSize)
         val result = engine.wrap(EMPTY, out)
         when (result.status) {

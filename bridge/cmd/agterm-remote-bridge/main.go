@@ -135,6 +135,7 @@ func main() {
 	parentPID := flag.Int("parent-pid", 0, "exit when this pid goes away; 0 disables")
 	agentListen := flag.String("agent-listen", "", "LAN ip:port for the agent door (MCP over HTTP, API keys); empty means no agent door")
 	agentAllow := flag.String("agent-allow", "", "comma-separated CIDRs the agent door accepts connections from; default loopback and RFC 1918")
+	pagesOn := flag.Bool("pages", false, "let a paired phone show the reviews and HTML pages open in agterm")
 	flag.Parse()
 
 	if *listen == "" || *stateDir == "" {
@@ -154,7 +155,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	if err := run(*listen, *advertise, *socket, *stateDir, *logPath, *lanCert, *lanKey, *parentPID, *agentListen, *agentAllow); err != nil {
+	if err := run(*listen, *advertise, *socket, *stateDir, *logPath, *lanCert, *lanKey, *parentPID, *agentListen, *agentAllow, *pagesOn); err != nil {
 		log.Fatalf("agterm-remote-bridge: %v", err)
 	}
 }
@@ -198,7 +199,7 @@ func checkLanFlags(lanCert, lanKey string) error {
 	return nil
 }
 
-func run(listenAddr, advertiseAddr, socketPath, stateDir, logPath string, lanCert, lanKey string, parentPID int, agentListen, agentAllow string) error {
+func run(listenAddr, advertiseAddr, socketPath, stateDir, logPath string, lanCert, lanKey string, parentPID int, agentListen, agentAllow string, pagesOn bool) error {
 	// The log first, so that everything below reports where the owner will look for it rather than
 	// on a stderr the parent may not be keeping.
 	if logPath != "" {
@@ -308,13 +309,17 @@ func run(listenAddr, advertiseAddr, socketPath, stateDir, logPath string, lanCer
 	// whoever writes the next entry point - which is the same reason its handshake-failure aggregate
 	// has never depended on a caller either.
 	enrolment := enroll.NewHandler(window, peers, leaf, pairedPhone)
+	pinned := enroll.NewPinnedClients(peers).Certificates
+	if pagesOn {
+		handler.EnablePages(pinned)
+	}
 
 	// The third argument is what a connection that negotiated `agterm/enroll-1` reaches, and the
 	// switch in listener.accept is what guarantees it reaches nothing else. Everything enrolment
 	// needs is held by that handler rather than reachable from the API one: the window, the trust
 	// store, this bridge's certificate.
 	srv := listener.New(
-		enroll.ServerConfigFor(own, enroll.NewPinnedClients(peers).Certificates, window),
+		enroll.ServerConfigFor(own, pinned, window),
 		handler,
 		enrolment,
 		false)

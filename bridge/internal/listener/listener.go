@@ -141,6 +141,14 @@ type Requests interface {
 	Handle(ctx context.Context, req api.Request) api.Response
 }
 
+// Streamer is a handler with verbs that keep their connection. Separate from Requests because most
+// handlers have none, and a connection given to one never comes back to the request loop.
+type Streamer interface {
+	Streams(verb string) bool
+	// Stream answers through reply exactly once, and may then use conn until it returns.
+	Stream(ctx context.Context, req api.Request, conn net.Conn, reply func(api.Response) error)
+}
+
 // Enrolment serves connections that negotiated enroll.ProtoEnroll, and it is the ONLY thing such a
 // connection ever reaches.
 //
@@ -396,6 +404,16 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 
 		var resp api.Response
 		req, decodeErr := api.Decode(line)
+		if st, ok := s.handler.(Streamer); ok && decodeErr == nil && st.Streams(req.Verb) {
+			// The request loop's deadline goes; the stream sets its own, and shorter.
+			_ = conn.SetDeadline(time.Time{})
+			st.Stream(ctx, req, conn, func(resp api.Response) error {
+				log.Printf("verb=%s session=%s ok=%t", safeVerb(req.Verb), safeVerb(req.Session), resp.OK)
+				_ = conn.SetWriteDeadline(time.Now().Add(idleTimeout))
+				return enc.Encode(resp)
+			})
+			return
+		}
 		if decodeErr != nil {
 			resp = api.Response{OK: false, Error: decodeErr.Error()}
 		} else {

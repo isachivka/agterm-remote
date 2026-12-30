@@ -100,3 +100,64 @@ func TestV1HeaderBytes(t *testing.T) {
 		t.Fatalf("% x, want % x", got, want)
 	}
 }
+
+// managed opens a managed hold against a daemon that answers with the given role.
+func managed(t *testing.T, role byte) (*zmxholdtest.Daemon, *Hold, error) {
+	t.Helper()
+	d := zmxholdtest.StartProto(t, 1)
+	go func() {
+		for len(d.Frames()) < 2 {
+			time.Sleep(time.Millisecond)
+		}
+		d.Send(t, 0, tagRole, []byte{1, 0, 0, 0, role, 0, 0, 0})
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	h, err := OpenManaged(ctx, d.Path, Size{Rows: tall, Cols: columns})
+	return d, h, err
+}
+
+func TestAManagedHoldIsLedByTheDaemonsWordAndTypesNothing(t *testing.T) {
+	d, h, err := managed(t, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	got := d.AwaitFrames(t, 2)
+	expectV1(t, got[0], tagManage, []byte{1})
+	expectV1(t, got[1], tagInit, size200x41)
+	if len(got) != 2 {
+		t.Fatalf("frames %+v: a managed hold must put nothing on the pty", got)
+	}
+	select {
+	case <-h.Lost():
+		t.Fatal("lost while leading")
+	default:
+	}
+	d.Send(t, 0, tagRole, []byte{2, 0, 0, 0, 2, 0, 0, 0})
+	select {
+	case <-h.Lost():
+	case <-time.After(2 * time.Second):
+		t.Fatal("the daemon said somebody else leads, and the hold did not")
+	}
+}
+
+func TestAManagedHoldIsLostWithItsConnection(t *testing.T) {
+	_, h, err := managed(t, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Close()
+	select {
+	case <-h.Lost():
+	case <-time.After(2 * time.Second):
+		t.Fatal("the connection is gone and the hold still claims to lead")
+	}
+}
+
+func TestAManagedHoldThatWasNotGivenTheLeadIsAnError(t *testing.T) {
+	if _, h, err := managed(t, 2); err == nil {
+		h.Close()
+		t.Fatal("a follower was reported as leading")
+	}
+}

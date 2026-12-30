@@ -74,6 +74,8 @@ type Request struct {
 	Paste string `json:"paste,omitempty"`
 	// Key is a named key to press, for VerbType. One of a closed set - see internal/keys.
 	Key string `json:"key,omitempty"`
+	// Kinds is what the phone's build can draw, for VerbPageView. See pages.View.
+	Kinds []string `json:"kinds,omitempty"`
 	// Name is the file's basename, for VerbFile. Checked by internal/dropoff, which refuses anything
 	// that could be a path rather than repairing it. **The caller never sends a path.**
 	Name string `json:"name,omitempty"`
@@ -360,6 +362,9 @@ type Session struct {
 	// from "this bridge is too old to have an opinion". A reader treating absence as unknown would
 	// never see false at all, which is the defect FitEnabled already cost the owner three presses on.
 	SplitPane bool `json:"split"`
+	// Pages are the reviews and HTML pages shown over this session. Absent from a bridge that does not
+	// serve them, and absent rather than empty for a session with none: both mean no mark.
+	Pages []Page `json:"pages,omitempty"`
 }
 
 // status maps agterm's value onto the closed set this bridge publishes.
@@ -410,6 +415,8 @@ type Handler struct {
 	executable string
 	// The live height hold and its pacing. See height.go.
 	height heightState
+	// pages is the page views and whether there may be any. See pages.go.
+	pages pageViews
 	// limits answers VerbLimits. An interface so a test can stand in numbers without a network.
 	limits interface {
 		Get(ctx context.Context, force bool) []limits.Provider
@@ -797,6 +804,14 @@ func (h *Handler) sessions(ctx context.Context) Response {
 	// Published in agterm's order, and published even when a workspace holds nothing — that empty case
 	// is the entire reason this field exists. See Response.Workspaces.
 	spaces := make([]Workspace, 0, len(tree.Workspaces))
+	titles := map[string]string{}
+	for _, ws := range tree.Workspaces {
+		for _, s := range ws.Sessions {
+			for _, r := range s.Reviews {
+				titles[r.ID] = r.Title
+			}
+		}
+	}
 	for _, ws := range tree.Workspaces {
 		spaces = append(spaces, Workspace{ID: ws.ID, Name: ws.Name})
 		for _, s := range ws.Sessions {
@@ -816,6 +831,9 @@ func (h *Handler) sessions(ctx context.Context) Response {
 				// from the phone, so the two states must not arrive here looking alike.
 				SplitPane: s.HasSplitPane(),
 			})
+			if h.pages.on {
+				out[len(out)-1].Pages = pagesOf(s, titles)
+			}
 		}
 	}
 	return Response{OK: true, Sessions: out, Workspaces: spaces}

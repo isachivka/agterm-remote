@@ -878,3 +878,34 @@ func (f *flushRecorder) Flush() {
 	default:
 	}
 }
+
+type streaming struct{ recorder }
+
+func (*streaming) Streams(verb string) bool { return verb == "stream" }
+
+func (*streaming) Stream(_ context.Context, _ api.Request, conn net.Conn, reply func(api.Response) error) {
+	if reply(api.Response{OK: true}) == nil {
+		_, _ = io.Copy(conn, conn)
+	}
+}
+
+// A verb that keeps its connection answers once and then owns it: what follows is not read as requests.
+func TestAStreamingVerbTakesTheConnection(t *testing.T) {
+	h := start(t)
+	rec := &streaming{}
+	h.srv.handler = rec
+	conn := dialPinned(t, h)
+	defer conn.Close()
+	if got := roundTrip(t, conn, `{"verb":"stream"}`); !got.OK {
+		t.Fatalf("got %+v", got)
+	}
+	const line = "{\"verb\":\"sessions\"}\n"
+	if _, err := conn.Write([]byte(line)); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len(line))
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.ReadFull(conn, got); err != nil || string(got) != line {
+		t.Fatalf("got %q, %v: the request loop still has the connection", got, err)
+	}
+}
