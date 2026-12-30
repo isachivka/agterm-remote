@@ -53,8 +53,6 @@ fun PaneScreen(visit: PaneVisit, live: LivePages, onClose: () -> Unit, onAgain: 
     val context = LocalContext.current
     var screen by remember(visit) { mutableStateOf<ReviewScreen?>(null) }
 
-    BackHandler(onBack = onClose)
-
     val over = state.over
     if (over is VisitEnd.Done || over is VisitEnd.Closed) {
         LaunchedEffect(visit) {
@@ -69,12 +67,19 @@ fun PaneScreen(visit: PaneVisit, live: LivePages, onClose: () -> Unit, onAgain: 
         return
     }
     if (over != null) {
+        BackHandler(onBack = onClose)
         val missed = missedBy(state).filter { it != R.string.pane_unconfirmed }.map { stringResource(it) }
         Message((listOf(wordsFor(over)) + missed).joinToString("\n\n"), onClose, onAgain.takeIf { canComeBack(over) }, modifier)
         return
     }
 
     val page = state.pages.lastOrNull { !it.hidden }
+    val close = {
+        if (page != null) Toast.makeText(context, R.string.pane_kept_open, Toast.LENGTH_LONG).show()
+        onClose()
+    }
+    BackHandler(onBack = close)
+    var ending by remember(page?.offered?.id, page?.offered?.offer) { mutableStateOf(false) }
     val colors = pageColors(page?.spec?.backgroundColor)
     val web = page?.takeIf { it.spec != null && it.spec.source !is PageSource.Other }
         ?.let { p -> remember(live, p.offered.id, p.offered.offer) { live.of(p, colors) } }
@@ -98,15 +103,14 @@ fun PaneScreen(visit: PaneVisit, live: LivePages, onClose: () -> Unit, onAgain: 
                 )
             }
             if (page?.review != null) {
-                // The page asks again when there is something to lose.
-                TextButton(onClick = { screen?.cancel() }, Modifier.testTag(TAG_PANE_CANCEL), enabled = screen?.canCancel == true) {
-                    Text(stringResource(R.string.pane_cancel_review))
+                TextButton(onClick = { ending = true }, Modifier.testTag(TAG_PANE_CANCEL), enabled = screen?.canCancel == true) {
+                    Text(stringResource(R.string.pane_end_review))
                 }
             }
             if (page != null && page.review == null) {
-                TextButton(onClick = { visit.dismiss(page.offered) }, Modifier.testTag(TAG_PANE_CLOSE)) { Text(stringResource(R.string.pane_close_page)) }
+                TextButton(onClick = { ending = true }, Modifier.testTag(TAG_PANE_CLOSE)) { Text(stringResource(R.string.pane_end_page)) }
             }
-            TextButton(onClick = onClose, Modifier.testTag(TAG_PANE_RETURN)) { Text(stringResource(R.string.pane_return)) }
+            TextButton(onClick = close, Modifier.testTag(TAG_PANE_RETURN)) { Text(stringResource(R.string.pane_close)) }
         }
         when {
             page?.review != null -> key(page.offered.id, page.offered.offer) {
@@ -132,6 +136,17 @@ fun PaneScreen(visit: PaneVisit, live: LivePages, onClose: () -> Unit, onAgain: 
             }
         }
     }
+    if (ending && page != null) {
+        EndDialog(
+            review = page.review != null,
+            onKeep = close,
+            onEnd = {
+                ending = false
+                if (page.review != null) screen?.cancel(sure = true) else visit.dismiss(page.offered)
+            },
+            onDismiss = { ending = false },
+        )
+    }
     state.questions.firstOrNull()?.let { asked ->
         QuestionDialog(
             asked,
@@ -142,6 +157,20 @@ fun PaneScreen(visit: PaneVisit, live: LivePages, onClose: () -> Unit, onAgain: 
         )
     }
 }
+
+/** Ending cannot be undone and answers a waiting command with nothing, so it is asked every time. */
+@Composable
+private fun EndDialog(review: Boolean, onKeep: () -> Unit, onEnd: () -> Unit, onDismiss: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(if (review) R.string.pane_end_review_title else R.string.pane_end_page_title)) },
+    text = { Text(stringResource(if (review) R.string.pane_end_review_text else R.string.pane_end_page_text)) },
+    confirmButton = { TextButton(onKeep, Modifier.testTag(TAG_PANE_KEEP)) { Text(stringResource(R.string.pane_keep_open)) } },
+    dismissButton = {
+        TextButton(onEnd, Modifier.testTag(TAG_PANE_END)) {
+            Text(stringResource(if (review) R.string.pane_end_review else R.string.pane_end_page), color = MaterialTheme.colorScheme.error)
+        }
+    },
+)
 
 @Composable
 private fun Centred(@StringRes text: Int, below: @Composable () -> Unit = {}) =
@@ -211,6 +240,8 @@ internal fun canComeBack(over: VisitEnd): Boolean = when (over) {
 const val TAG_PANE_RETURN = "pane-return"
 const val TAG_PANE_CANCEL = "pane-cancel"
 const val TAG_PANE_CLOSE = "pane-close"
+const val TAG_PANE_KEEP = "pane-keep"
+const val TAG_PANE_END = "pane-end"
 const val TAG_PANE_SITE = "pane-site"
 const val TAG_PANE_WAITING = "pane-waiting"
 const val TAG_PANE_OVER = "pane-over"

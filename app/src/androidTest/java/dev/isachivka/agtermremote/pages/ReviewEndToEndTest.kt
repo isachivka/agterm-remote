@@ -57,19 +57,23 @@ class ReviewEndToEndTest {
         noteTheFile("typed on the phone")
         compose.onNodeWithTag(TAG_PANE_RETURN).performClick()
 
-        // Markdown whose links work is a kind of page of its own to agterm. Closed here, it is closed on the Mac.
+        // Markdown whose links work is a kind of page of its own to agterm. Ended here, it is closed on the Mac.
         open(notes!!, TAG_PAGE_WEB)
         onPage("document.querySelector('#agterm-page h1')?.textContent === 'Rendered notes'")
         compose.onNodeWithTag(TAG_PANE_CLOSE).performClick()
+        compose.onNodeWithTag(TAG_PANE_END).performClick()
         compose.waitUntil(WAIT) { there("agterm_list") }
 
-        // Cancelling asks once more, because there is a note to lose.
+        // Ending asks first, and the question itself offers to close the review and keep it: it is on its row again.
         open(html!!)
         onPage("!!document.querySelector('iframe')?.contentDocument?.body?.textContent.includes('Rendered heading')")
         noteTheFile("lost with the review")
         compose.onNodeWithTag(TAG_PANE_CANCEL).performClick()
-        onPage("(() => { const b = document.querySelector('.bar button.cancel'); return !!b && !b.hidden })()")
+        compose.onNodeWithTag(TAG_PANE_KEEP).performClick()
+        open(html)
+        onPage("(() => { const b = document.querySelector('.bar button.file'); return !!b && !b.disabled })()")
         compose.onNodeWithTag(TAG_PANE_CANCEL).performClick()
+        compose.onNodeWithTag(TAG_PANE_END).performClick()
         compose.waitUntil(WAIT) { there("agterm_list") }
 
         open(title!!)

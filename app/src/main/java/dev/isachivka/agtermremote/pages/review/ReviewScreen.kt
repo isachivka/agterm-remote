@@ -296,9 +296,9 @@ class ReviewScreen(private val ctx: Context, private val pageId: String, private
     // ---- from the app
 
     /** Cancel the review; false: there is none here, and the page itself is what to close. */
-    fun cancel(): Boolean {
+    fun cancel(sure: Boolean = false): Boolean {
         val m = model ?: return false
-        m.cancel()
+        m.cancel(sure)
         changed()
         return true
     }

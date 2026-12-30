@@ -296,14 +296,14 @@ class ReviewModel(val review: Review, private val holder: ReviewHolder, private 
         return Submitted.SENT
     }
 
-    /** End without an answer; when there is something to lose, on the second try. */
-    fun cancel() {
+    /** End without an answer; when there is something to lose, on the second try, unless the person was already asked. */
+    fun cancel(sure: Boolean = false) {
         // the origin is silent: a second press closes the page here, and the review stays with the origin
         if (ending) return onLeave()
         val typing = editor?.let { it.text.isNotBlank() && saved(it.target).text.isEmpty() } == true
         val notes = draft.notes.size + if (typing) 1 else 0
         val answers = draft.replies.values.count { !it.seeded }
-        if (notes + answers > 0 && !confirmed(Alert.Button.CANCEL)) return show(Alert(Alert.Button.CANCEL, when {
+        if (!sure && notes + answers > 0 && !confirmed(Alert.Button.CANCEL)) return show(Alert(Alert.Button.CANCEL, when {
             notes == 0 -> UiText.of(R.string.review_discard_answers, answers)
             answers == 0 -> UiText.of(R.string.review_discard_notes, notes)
             else -> UiText.of(R.string.review_discard_both, notes + answers)
