@@ -37,6 +37,13 @@ json = "20260719"
 # frame's Y plane directly, so the decoder is the same one the file route has always used. The camera
 # is what the live route buys; the decoder was already paid for.
 zxing = "3.5.4"
+# The JSON of a review, whose types carry @Serializable: the code is ported from agdroid and stays on the
+# library it was written for, so that it can be compared with upstream. The compiler plugin below goes
+# with it and follows the Kotlin version.
+kotlinxSerialization = "1.13.0"
+# WebView's message listener: the review page talks to the app through it, and it names the one origin
+# that may, which addJavascriptInterface cannot.
+webkit = "1.18.0"
 
 # The note that used to sit above rejected CameraX at "+17 without camera-view, +39 with it". Those
 # were GROSS counts - they included Compose, kotlin-stdlib and androidx.core, all of which this app
@@ -82,8 +89,11 @@ okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver3-
 # in-process, so the four TLS states are proven against real handshakes instead of against a reading
 # of the OkHttp source - with no network and no third-party host such as badssl.com to be flaky.
 okhttp-tls = { group = "com.squareup.okhttp3", name = "okhttp-tls", version.ref = "okhttp" }
+kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
+androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
 json = { group = "org.json", name = "json", version.ref = "json" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

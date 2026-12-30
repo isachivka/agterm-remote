@@ -37,9 +37,49 @@ Taken at commit `9ed4d9717b5e2fd77eff0958c61adece5429d2eb`.
   stream; a whole row is one control for a screen reader; the clock only shows the time, and agterm ends
   the question.
 
+### agdroid: the review core
+
+Kept as close to the original as possible: names, order and structure are the same, so a new version can
+be taken by applying the upstream difference.
+
+- Here: `app/src/main/java/dev/isachivka/agtermremote/pages/review/`
+- There, under `app/src/main/java/dev/agdroid/`:
+  - whole files: `core/Review.kt`, `core/ReviewModel.kt`, `core/ReviewPage.kt`, `core/ReviewHtml.kt`,
+    `core/ReviewContent.kt`, `core/ReviewDiff.kt`, `core/UiText.kt`, `ssh/ReviewReplica.kt`
+  - parts: `core/DiffPage.kt` (without `blocks` and `JsonLines`), `core/TextPage.kt` (only `grammar`),
+    `core/MarkdownPage.kt` (only `isMarkdown`), `core/OfflinePage.kt` (only `seal`), `core/Pages.kt` (only
+    `PageServeFrame` without the log frames, and `PageOrigin`), `ssh/PageServe.kt` (only `PageServeClient`)
+- Tests: `app/src/test/java/dev/isachivka/agtermremote/pages/review/`, from `ReviewTest`, `ReviewModelTest`,
+  `ReviewDiffTest`, `ReviewHtmlTest` (`core/`) and `ReviewReplicaTest` (`ssh/`) under
+  `app/src/test/java/dev/agdroid/`
+- Strings: `review_*`, `net_*` and `page_*` in `app/src/main/res/values/strings.xml`, under the same names
+- Changed: comments rewritten in English; one package in place of `core` and `ssh`. `PageServeClient` owns no
+  stream and no thread: it is given a function that sends a frame, `receive` takes a frame, `lost` and `close`
+  end it, and a request that races with the end fails at once. Reading a log is left out. In
+  `ReviewReplicaTest` a small fake drives that client in place of an ssh server.
+
 ## agterm
 
-<https://github.com/umputun/agterm>, MIT. No file is copied yet. The bridge speaks the protocol of its
+<https://github.com/umputun/agterm>, MIT, Copyright (c) 2026 Umputun. The licence text is in
+[`app/src/main/assets/licenses/agterm.txt`](app/src/main/assets/licenses/agterm.txt) and ships inside the app.
+
+### agterm: the review page
+
+Taken from agdroid at the commit above, which took them from agterm. Compared with agterm at commit
+`42767018`.
+
+- Here: `app/src/main/assets/review/` and `app/src/main/assets/markdown/page.css`
+- There: `agterm/Resources/review/` and `agterm/Resources/markdown/page.css`; in agdroid,
+  `app/src/main/assets/review/` and `app/src/main/assets/markdown/page.css`
+- Not changed by agdroid: `review/document.js`, `review/review.css`, `markdown/page.css`
+- Changed by agdroid: `review/shared.js` sends messages to `agdroidReview`, passes its strings through `t()`,
+  takes Ctrl for commands and adds `agdroidLoad`; `review/render.js` passes its strings through `t()` and opens
+  a link with Ctrl too; `review/diff.js` passes its strings through `t()`
+- Changed here: a header in each file, and agdroid's comments rewritten in English
+
+### agterm: the protocol
+
+No code is copied for this. The bridge speaks the protocol of agterm's
 viewers, which is internal to agterm and carries no promise of staying the same. It was written and
 tested against agterm 0.50.0, commit `42767018`; after an agterm update these are the files to compare:
 
@@ -51,3 +91,23 @@ tested against agterm 0.50.0, commit `42767018`; after an agterm update these ar
 
 `BOS_REAL_AGTERM=1 go test ./internal/api -run TestRealAgtermPages -count=1 -v` in `bridge/` checks the
 whole exchange against the agterm on this Mac, in a session of its own.
+
+## markdown-it
+
+<https://github.com/markdown-it/markdown-it>, version 14.1.0, MIT, Copyright (c) 2014 Vitaly Puzrin, Alex
+Kocharin. The licence text is in
+[`app/src/main/assets/licenses/markdown-it-14.1.0.txt`](app/src/main/assets/licenses/markdown-it-14.1.0.txt).
+
+- Here: `app/src/main/assets/markdown/markdown-it-14.1.0.min.js`
+- There: the minified build, as agterm and agdroid ship it
+- Changed: nothing
+
+## highlight.js
+
+<https://github.com/highlightjs/highlight.js>, version 11.11.1, BSD 3-Clause, Copyright (c) 2006, Ivan Sagalaev.
+The licence text is in
+[`app/src/main/assets/licenses/highlight-11.11.1.txt`](app/src/main/assets/licenses/highlight-11.11.1.txt).
+
+- Here: `app/src/main/assets/markdown/highlight-11.11.1.min.js`
+- There: the minified build, as agterm and agdroid ship it
+- Changed: nothing
