@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/isachivka/agterm-remote/compare/v0.17.1...v0.18.0) (2026-12-31)
+
+
+### Features
+
+* move Disconnect into Settings and the Mac menu into the notch panel ([#155](https://github.com/isachivka/agterm-remote/issues/155)) ([03c63d5](https://github.com/isachivka/agterm-remote/commit/03c63d5c0e699e9d0c96434fedcafbce3eadf118))
+
 ## [0.17.1](https://github.com/isachivka/agterm-remote/compare/v0.17.0...v0.17.1) (2026-12-30)
 
 
