@@ -68,11 +68,10 @@ class WorkspaceCollapseTest {
                         typing = TypingState.Closed,
                         onOpenTyping = {}, onCloseTyping = {}, onDraftChange = {},
                         onSendText = {}, onSendKey = {}, onPickFile = {},
-                        onDisconnect = {}, onPair = {}, onOpenSettings = {},
+                        onPair = {}, onOpenSettings = {},
                         onListAnchor = { anchor = it },
                         closedWorkspaces = closed,
                         onClosedWorkspaces = { closed = it },
-                        laptop = "203.0.113.5",
                     )
                 }
             }

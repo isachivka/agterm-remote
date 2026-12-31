@@ -1,11 +1,9 @@
 package dev.isachivka.agtermremote.agterm
 
-import android.app.Activity
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -32,16 +30,23 @@ import dev.isachivka.agtermremote.pages.PaneVisitViewModel
 import dev.isachivka.agtermremote.pairing.PairedLaptop
 import dev.isachivka.agtermremote.pairing.PhoneIdentity
 
+/** The activity's one [AgtermViewModel]: the terminal and Settings see the same connection. */
+@Composable
+fun agtermViewModel(): AgtermViewModel {
+    val context = LocalContext.current.applicationContext
+    return viewModel(factory = viewModelFactory { initializer { AgtermViewModel(context) } })
+}
+
 /** How old the labels of pages over an open session may be. */
 private const val LABELS_MS = 10_000L
 
 /**
  * Assembles the module: the paired profile, the phone's own key, the connection, the screen.
  *
- * The connection is opened lazily and **released when this composable leaves for real** - which is not
- * the same as leaving. A rotation disposes and immediately recomposes it, so departure is tested with
- * `isChangingConfigurations` rather than assumed from disposal. State lives in [AgtermViewModel] so a
- * rotation costs nothing; see that file for why it is a ViewModel and specifically not `rememberSaveable`.
+ * The connection is opened lazily and lives in [AgtermViewModel], so neither a rotation nor a visit to
+ * Settings costs a new handshake. Settings shows that connection and can end it, so it has to be there.
+ * It is released when the activity is finished for good; see that file for why it is a ViewModel and
+ * specifically not `rememberSaveable`.
  *
  * The connection is not held for the life of the process: an open mTLS session to the owner's laptop
  * is not a thing to keep alive in the background on the chance they come back.
@@ -53,29 +58,9 @@ fun AgtermHost(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val activity = context.findActivity()
     val scope = rememberCoroutineScope()
-    val model: AgtermViewModel = viewModel(
-        factory = viewModelFactory {
-            initializer { AgtermViewModel(context.applicationContext) }
-        },
-    )
+    val model = agtermViewModel()
     val sessions = model.sessions
-
-
-    DisposableEffect(model, activity) {
-        onDispose {
-            // A rotation disposes this composable and immediately recomposes it against the same
-            // ViewModel. Releasing here would drop the owner's connection and force a re-handshake -
-            // an unlock prompt included - on a gesture that is supposed to be free.
-            //
-            // isChangingConfigurations is the platform's own answer to "is this a real departure?",
-            // and it is set before onDestroy runs.
-            if (activity?.isChangingConfigurations != true) {
-                model.release()
-            }
-        }
-    }
 
     val state by sessions.state.collectAsStateWithLifecycle()
     val typing by sessions.typing.collectAsStateWithLifecycle()
@@ -125,7 +110,10 @@ fun AgtermHost(
     // from a fresh pairing into THAT state also showed nothing until the process was killed. Any
     // state that is not a live list is re-asked on entry; a live list refreshes through the effect
     // above.
-    LaunchedEffect(Unit) { if (!listOnScreen) sessions.refresh() }
+    //
+    // Except a Disconnect the owner pressed. The button is in Settings, so they come back here right
+    // after it, and asking again would undo it. A new pairing does not wait here: see pairingChanged.
+    LaunchedEffect(Unit) { if (!listOnScreen && state != AgtermUiState.Disconnected) sessions.refresh() }
     val renaming by sessions.renaming.collectAsStateWithLifecycle()
 
     // The platform's picker, as with pairing: no permission, no dependency, and the owner already knows
@@ -213,7 +201,6 @@ fun AgtermHost(
         // Two calls, ordered, the Return only if the text landed - see AgtermSessions.runMacro.
         onRunMacro = { sessions.runMacro(it) },
         onPickFile = { runCatching { pickFiles.launch(arrayOf("*/*")) } },
-        onDisconnect = { sessions.disconnect() },
         onPair = onPair,
         onOpenSettings = onOpenSettings,
         modifier = modifier,
@@ -229,9 +216,6 @@ fun AgtermHost(
         onRefit = sessions::refit,
         closedWorkspaces = model.closedWorkspaces,
         onClosedWorkspaces = { model.closedWorkspaces = it },
-        // The address, never a name - the phone holds no name for the laptop. Drawn on their screen
-        // and nowhere else.
-        laptop = model.laptopAddress,
         // Connection state; the typing state is already passed above. The surface merges them.
         link = link,
         onDismissNotice = { sessions.dismissNotice() },
@@ -320,11 +304,3 @@ private fun readPicked(context: Context, uri: Uri): Pair<String, ByteArray>? = r
  * a file picker on a phone is a photograph.
  */
 private const val MAX_FILE_BYTES = 16L shl 20
-
-/** The Activity behind a Compose context, or null. Needed because a system prompt has to belong to one. */
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is android.content.ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
-

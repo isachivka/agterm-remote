@@ -42,6 +42,13 @@ workflow file says, and a pull request from a fork can propose a workflow file. 
 the Android half live in repository secrets; a runner on somebody's own Mac plus a job that reads
 those secrets is how they leave.
 
+## In the Notch Limits panel
+
+When [Notch Limits](https://github.com/isachivka/notch-limits) runs on the same Mac, the app is a line in its
+panel and has no menu-bar icon: `NotchCard` speaks the panel's socket protocol, `RemoteCard` decides what
+the line says. It offers what the menu offers. Without the panel, or when the panel stops answering or
+refuses the card (a version that knows no `line` cards), the icon is back within six seconds.
+
 ## The bridge is a child of this app
 
 There is **no launchd job, no plist and no installer**. `swift build` produces a menu-bar app that

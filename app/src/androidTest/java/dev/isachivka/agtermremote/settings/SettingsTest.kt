@@ -4,6 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -14,6 +17,9 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.isachivka.agtermremote.agterm.AgtermUiState
+import dev.isachivka.agtermremote.agterm.BridgeSession
+import dev.isachivka.agtermremote.agterm.SessionStatus
 import dev.isachivka.agtermremote.pairing.ConnectionProfile
 import dev.isachivka.agtermremote.pairing.Fingerprint
 import dev.isachivka.agtermremote.pairing.PairedLaptop
@@ -26,11 +32,13 @@ import dev.isachivka.agtermremote.ui.settings.SettingsScreen
 import dev.isachivka.agtermremote.ui.settings.TAG_ADDRESS
 import dev.isachivka.agtermremote.ui.settings.TAG_ADDRESS_SAVE
 import dev.isachivka.agtermremote.ui.settings.TAG_CANCEL
+import dev.isachivka.agtermremote.ui.settings.TAG_CONNECTED_TO
 import dev.isachivka.agtermremote.ui.settings.TAG_FINGERPRINT
 import dev.isachivka.agtermremote.ui.settings.TAG_NOTE
 import dev.isachivka.agtermremote.ui.settings.TAG_REPLACE_KEY
 import dev.isachivka.agtermremote.ui.settings.TAG_UNPAIR
 import dev.isachivka.agtermremote.ui.theme.AppTheme
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -41,7 +49,6 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 
 /**
  * The settings screen, driven as a person drives it.
@@ -227,6 +234,35 @@ class SettingsTest {
         // reported nothing at all: the owner pressed Unpair twice and got a viewfinder.
         compose.onNodeWithTag(TAG_NOTE).assertIsDisplayed()
         compose.onNodeWithTag(TAG_NOTE).assertTextContains("Unpaired", substring = true)
+    }
+
+    /** The way to disconnect is here and nowhere else, and once pressed the same place offers the way back. */
+    @Test
+    fun theLaptopCardSaysWhatIsConnectedAndEndsIt() {
+        pairWithFake()
+        val store = PairedLaptop(dir)
+        val settings = LaptopSettings(store, PhoneIdentity::clear, { SigningState.Ready })
+        val connected = AgtermUiState.Sessions(
+            listOf("one", "two").map { BridgeSession(it, "W", "group", it, "", false, SessionStatus.Idle) },
+        )
+        var state by mutableStateOf<AgtermUiState>(connected)
+        compose.setContent {
+            AppTheme {
+                LaptopSection(
+                    settings = settings,
+                    store = store,
+                    connection = state,
+                    onDisconnect = { state = AgtermUiState.Disconnected },
+                    onConnect = { state = connected },
+                )
+            }
+        }
+
+        compose.onNodeWithTag(TAG_CONNECTED_TO).assertTextContains("laptop.example · 2 sessions")
+        compose.onNodeWithText("Disconnect").performClick()
+        compose.onNodeWithTag(TAG_CONNECTED_TO).assertTextContains("laptop.example · not connected")
+        compose.onNodeWithText("Connect").performClick()
+        compose.onNodeWithTag(TAG_CONNECTED_TO).assertTextContains("laptop.example · 2 sessions")
     }
 
     // --- What holds the two of them up -------------------------------------------------------------

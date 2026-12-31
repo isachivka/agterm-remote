@@ -24,6 +24,12 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import dev.isachivka.agtermremote.R
+import dev.isachivka.agtermremote.ui.settings.TAG_DISCONNECT
+import dev.isachivka.agtermremote.ui.settings.TAG_SETTINGS_BACK
 
 /**
  * **A phone that has just paired is on the terminal, without being restarted.**
@@ -53,6 +59,24 @@ class PairedNavigationTest {
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertNotNull("the terminal is up but nothing is stored", PairedLaptop(context).read())
+
+        // Disconnect lives in Settings, so coming back to the terminal is what follows it. The terminal
+        // must not quietly connect again.
+        compose.openSettingsAndWaitFor("Disconnect")
+        compose.onNodeWithTag(TAG_DISCONNECT).performClick()
+        compose.onNodeWithTag(TAG_DISCONNECT).assertTextContains("Connect")
+        compose.onNodeWithTag(TAG_SETTINGS_BACK).performClick()
+        compose.onNodeWithText(context.getString(R.string.agterm_disconnected)).assertIsDisplayed()
+
+        compose.onNodeWithText("Connect").performClick()
+        compose.openSettingsAndWaitFor("Disconnect")
+    }
+
+    private fun ComposeTestRule.openSettingsAndWaitFor(button: String) {
+        onNodeWithTag(TAG_OPEN_SETTINGS).performClick()
+        waitUntil(timeoutMillis = 20_000) {
+            onAllNodes(hasTestTag(TAG_DISCONNECT) and hasText(button)).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 }
 
