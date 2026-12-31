@@ -59,7 +59,7 @@ class PairedLaptop(private val directory: File) {
      * reasoning as the datastore exclusion in the backup rules: it is the partial state that is
      * dangerous, not the absent one.
      */
-    fun write(profile: ConnectionProfile) {
+    fun write(profile: ConnectionProfile): Unit = synchronized(editing) {
         directory.mkdirs()
         val temporary = File(directory, "$FILE.tmp")
         temporary.writeBytes(ProfileCodec.encode(profile))
@@ -80,9 +80,18 @@ class PairedLaptop(private val directory: File) {
      * Does nothing when this phone is not paired. There is no address to change on a laptop that is
      * not there, and writing one would create a profile with a certificate nobody chose.
      */
-    fun setAddress(host: String, port: Int) {
-        val current = read() ?: return
-        write(current.copy(host = host, port = port))
+    fun setAddress(host: String, port: Int): Unit = synchronized(editing) {
+        read()?.let { write(it.copy(host = host, port = port)) }
+    }
+
+    /**
+     * Remembers that [profile] answers when dialled as [kind], unless the pairing is no longer [profile].
+     *
+     * A connection learns this, and it can take seconds. In that time the owner may have moved or
+     * forgotten the laptop, and what they did stands.
+     */
+    fun setKind(profile: ConnectionProfile, kind: StreamKind): Unit = synchronized(editing) {
+        if (read() == profile) write(profile.copy(kind = kind))
     }
 
     /**
@@ -99,7 +108,7 @@ class PairedLaptop(private val directory: File) {
      * hardware key as a side effect is exactly the wiring that cost the owner their pairing on
      * 2026-07-29. The louder act stays where a person presses it.
      */
-    fun clear() {
+    fun clear(): Unit = synchronized(editing) {
         file.delete()
     }
 
@@ -112,5 +121,8 @@ class PairedLaptop(private val directory: File) {
          */
         const val DIRECTORY = "pairing"
         private const val FILE = "laptop.bin"
+
+        /** One edit at a time across every instance: Settings and the connection each make their own. */
+        private val editing = Any()
     }
 }

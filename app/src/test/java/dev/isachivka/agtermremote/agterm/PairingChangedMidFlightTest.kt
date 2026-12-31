@@ -1,12 +1,21 @@
 package dev.isachivka.agtermremote.agterm
 
+import dev.isachivka.agtermremote.pairing.ConnectionProfile
+import dev.isachivka.agtermremote.pairing.PairedLaptop
+import dev.isachivka.agtermremote.pairing.StreamKind
+import dev.isachivka.agtermremote.wire.WireException
+import dev.isachivka.agtermremote.wire.WireFailure
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -19,6 +28,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * connection comes to, nothing of it may reach the screen or be used afterwards.
  */
 class PairingChangedMidFlightTest {
+
+    @get:Rule val folder = TemporaryFolder()
 
     private val started = CountDownLatch(1)
     private val finish = CountDownLatch(1)
@@ -50,6 +61,43 @@ class PairingChangedMidFlightTest {
         val reply = """{"ok":true,"sessions":[{"id":"$name","name":"$name","title":"","workspace":"w","workspace_id":"w"}]}"""
         val input = ByteArrayInputStream("$reply\n$reply\n$reply\n".toByteArray())
         return BridgeConnection.ofStreams(input, ByteArrayOutputStream(), onClose)
+    }
+
+    /** The other way of dialling the same address answers late, and what it answered is remembered on disk. */
+    private fun lateFallback(change: (PairedLaptop) -> Unit): ConnectionProfile? {
+        val store = PairedLaptop(folder.root)
+        store.write(ConnectionProfile(StreamKind.DirectTls, "old.example", 8443, ByteArray(385)))
+        val opened = CoroutineScope(Dispatchers.IO).async {
+            connectToPaired(store) {
+                if (it.kind == StreamKind.DirectTls) throw WireException(WireFailure.NotTls)
+                started.countDown()
+                finish.await(5, TimeUnit.SECONDS)
+                bridge(it.host) {}
+            }
+        }
+        assertTrue("the fallback never started", started.await(5, TimeUnit.SECONDS))
+        // Another instance, as in the app.
+        change(PairedLaptop(folder.root))
+        finish.countDown()
+        runBlocking { opened.await() }
+        return store.read()
+    }
+
+    @Test
+    fun `a late fallback is remembered while the laptop is the same`() {
+        assertEquals(StreamKind.DirectTcp, lateFallback {}?.kind)
+    }
+
+    @Test
+    fun `a late fallback does not bring back the old address`() {
+        val stored = lateFallback { it.setAddress("new.example", 9443) }
+        assertEquals("new.example", stored?.host)
+        assertEquals(9443, stored?.port)
+    }
+
+    @Test
+    fun `a late fallback does not bring back a forgotten laptop`() {
+        assertNull(lateFallback { it.clear() })
     }
 
     private fun connecting(): Job = sessions.refresh().also {

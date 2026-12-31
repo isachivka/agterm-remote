@@ -1,5 +1,6 @@
 package dev.isachivka.agtermremote.agterm
 
+import dev.isachivka.agtermremote.pairing.ConnectionProfile
 import dev.isachivka.agtermremote.pairing.StreamKind
 import dev.isachivka.agtermremote.wire.WireFailure
 import dev.isachivka.agtermremote.wire.WireException
@@ -11,6 +12,25 @@ import androidx.lifecycle.viewModelScope
 import dev.isachivka.agtermremote.pairing.PairedLaptop
 import dev.isachivka.agtermremote.pairing.PhoneIdentity
 import dev.isachivka.agtermremote.settings.StyledScreenStore
+
+/** Opens a connection to the laptop in [store], or returns null when there is none. */
+internal fun connectToPaired(
+    store: PairedLaptop,
+    open: (ConnectionProfile) -> BridgeConnection,
+): BridgeConnection? = store.read()?.let { profile ->
+    try {
+        open(profile)
+    } catch (e: WireException) {
+        // The thing in front of the Mac changed what it speaks since pairing. The other dress is tried
+        // once and, if it answers, remembered - the same rule enrolment applied on the first day, with
+        // the certificate untouched.
+        if (e.failure != WireFailure.NotTls) throw e
+        val other = profile.copy(
+            kind = if (profile.kind == StreamKind.DirectTls) StreamKind.DirectTcp else StreamKind.DirectTls,
+        )
+        open(other).also { store.setKind(profile, other.kind) }
+    }
+}
 
 /**
  * Holds the connection and the reading position across configuration change.
@@ -64,21 +84,7 @@ class AgtermViewModel(context: Context) : ViewModel() {
 
     val sessions = AgtermSessions(
         connect = {
-            val store = PairedLaptop(appContext)
-            store.read()?.let { profile ->
-                try {
-                    BridgeConnection.open(profile, PhoneIdentity.keyManager())
-                } catch (e: WireException) {
-                    // The thing in front of the Mac changed what it speaks since pairing. The other
-                    // dress is tried once and, if it answers, remembered - the same rule enrolment
-                    // applied on the first day, with the certificate untouched.
-                    if (e.failure != WireFailure.NotTls) throw e
-                    val other = profile.copy(
-                        kind = if (profile.kind == StreamKind.DirectTls) StreamKind.DirectTcp else StreamKind.DirectTls,
-                    )
-                    BridgeConnection.open(other, PhoneIdentity.keyManager()).also { store.write(other) }
-                }
-            }
+            connectToPaired(PairedLaptop(appContext)) { BridgeConnection.open(it, PhoneIdentity.keyManager()) }
         },
         keyState = { PhoneIdentity.signingState() },
         scope = viewModelScope,
