@@ -297,37 +297,6 @@
     <string name="agterm_pane_left_a11y">Showing the left pane. Switch to the right one, opening it on your laptop if there is none.</string>
     <string name="agterm_pane_right_a11y">Showing the right pane. Switch to the left one.</string>
     <!--
-      What the fit is doing right now, under the header.
-
-      **Both lines say only what was OBSERVED.** The count is the one the laptop measured and reported
-      back - never one this app computed - and the off line describes the window rather than guessing
-      at how anything will wrap. When the laptop has not answered at all, neither line is shown: the
-      disabled-reason line above is the honest thing to say then.
-    -->
-    <!--
-      **The hint rides free.** The owner did not know at which moment to reach for the long press,
-      and a hint on a line of its own would have
-      cost about 16dp on the axis he has spent a week reclaiming. He removed exactly such a standing
-      line once already, the arrow-key note, for exactly that reason.
-
-      So the note it goes on got SHORTER instead. "45 columns. Hold Fit to measure again." is 37
-      characters against the 50 it replaces: the hint is carried and the line is smaller than before.
-
-      What was dropped is filler. "Your laptop is rendering ... for this phone" says who and for whom,
-      and the owner knows both - he is holding the phone and looking at the laptop's name in the header.
-      The COUNT is the fact, and it is the one thing here nobody could work out for themselves.
-    -->
-    <string name="agterm_fit_note_on">%1$d columns. Hold Fit to measure again.</string>
-    <!--
-      The same line when the laptop is also HOLDING A HEIGHT, which it can only do through zmx and so
-      only while "Colours through zmx" is on. The height is named because it is the thing the owner
-      cannot see: the pane on the Mac looks squeezed, not taller, and the rows are only visible from
-      here. "tall" rather than "high" because the pane is what is tall, not a value.
-    -->
-    <string name="agterm_fit_note_on_tall">%1$d columns, %2$d rows tall. Hold Fit to measure again.</string>
-    <string name="agterm_fit_note_on_unmeasured">Fitted to this phone. Hold Fit to measure again.</string>
-    <string name="agterm_fit_note_off">Laptop keeps its own width. Hold Fit to measure again.</string>
-    <!--
       The connection notes. Two, and both are things the app watched happen - see LinkNote. Neither
       names a cause, because a restarting bridge, a sleeping laptop and a lost network arrive here as
       the same silence; and neither names the laptop, because the phone holds no name for it.
@@ -438,7 +407,7 @@
     <string name="agterm_failure_identity_unusable">This phone\'s key can no longer prove who it is, so your laptop has nothing to check. Open Settings and replace the key; you will have to pair again afterwards.</string>
     <string name="agterm_action_disconnect">Disconnect</string>
     <!--
-      The connection row, which replaced the "Sessions on your laptop" subtitle.
+      The connection row at the top of the Laptop card in Settings.
 
       **%1$s is the ADDRESS this phone dials, not the laptop's name.** The phone holds no name for it:
       the pairing payload carries a kind, a host, a port and a certificate, and nothing else. The
@@ -449,18 +418,7 @@
         <item quantity="one">%1$s · %2$d session</item>
         <item quantity="other">%1$s · %2$d sessions</item>
     </plurals>
-    <!--
-      The same row with no address to show - an unpaired phone, or a profile that would not read.
-
-      **Its own string rather than the one above with the address left empty.** That version was
-      assembled by formatting an empty name in and then trimming the separator back off, which is copy
-      built by cutting punctuation off other copy: it breaks the first time a translator moves the
-      separator, or uses one that is not a middle dot.
-    -->
-    <plurals name="agterm_connected_count">
-        <item quantity="one">%1$d session</item>
-        <item quantity="other">%1$d sessions</item>
-    </plurals>
+    <string name="agterm_not_connected">%1$s · not connected</string>
     <!-- The header control. Two labels for two positions, because one of them would always be a lie. -->
     <string name="agterm_collapse_all">Fold every workspace shut</string>
     <string name="agterm_expand_all">Open every workspace</string>
@@ -532,6 +490,7 @@
     <string name="pane_open_page">Page: %1$s</string>
     <string name="pane_open_page_untitled">Page</string>
     <string name="pane_answer_sent">Your answer reached the Mac</string>
+    <string name="pane_open">Open</string>
     <string name="pane_open_a11y">Open on this phone</string>
     <string name="pane_review_sent">Your review reached the Mac</string>
     <string name="pane_cannot_draw">This version of the app cannot show this kind of page. Close it here and open it on your Mac.</string>

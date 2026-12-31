@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
@@ -27,7 +26,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -52,7 +50,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
@@ -70,7 +67,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -102,7 +98,6 @@ fun AgtermScreen(
     /** Types a command and then presses Return — the Claude button. */
     onRunMacro: (String) -> Unit = {},
     onPickFile: () -> Unit,
-    onDisconnect: () -> Unit,
     /** The open session's draft. Beside [typing], not inside it; see TypingBar. */
     draft: String = "",
     onPair: () -> Unit,
@@ -158,15 +153,6 @@ fun AgtermScreen(
     onRefit: (Int, Int) -> Unit = { _, _ -> },
     closedWorkspaces: Set<String> = emptySet(),
     onClosedWorkspaces: (Set<String>) -> Unit = {},
-    /**
-     * The ADDRESS this phone dials, for the connection row. Empty when there is no pairing to read.
-     *
-     * **Not the laptop's name, because the phone does not hold one** — the pairing payload carries a
-     * kind, a host, a port and a certificate. Drawn on their own screen and nowhere else: it is
-     * redacted from `ConnectionProfile.toString()` on purpose, and it belongs in no log, no fixture
-     * and no committed screenshot.
-     */
-    laptop: String = "",
     /** What the phone can honestly say about the connection right now — see [LinkNote]. */
     link: LinkNote = LinkNote.None,
     /** Creates a workspace. It arrives empty and its rename dialog opens on agterm's default name. */
@@ -494,17 +480,7 @@ fun AgtermScreen(
             )
         }
 
-        if (watching != null) ReviewLabels(watching, Modifier.padding(horizontal = 12.dp)) { onOpenReview(watching, it) }
-
-        // **The connection row replaced the subtitle.** *"Sessions on your laptop"* said what the
-        // screen already showed; this row says the two things it did not - that something is
-        // connected, and to what - and it carries the Disconnect control that used to be a line of
-        // text pretending to be a button.
-        //
-        // Drawn only on the list, and only when there are sessions: it is context for CHOOSING one.
-        if (watching == null && state is AgtermUiState.Sessions) {
-            ConnectionRow(laptop = laptop, sessions = state.sessions.size, onDisconnect = onDisconnect)
-        }
+        if (watching != null) ReviewBars(watching) { onOpenReview(watching, it) }
 
         when (state) {
             AgtermUiState.Loading -> Loading()
@@ -794,9 +770,6 @@ fun AgtermScreen(
                         }
                     }
 
-                    // What the fit is doing, above the box and outside what it measures.
-                    FitNote(fit)
-
                     // **The note floats OVER the terminal and takes nothing from it.** The box's
                     // measured width is half the bridge's fit cache key, so a card that pushed it
                     // narrower would silently discard every calibration the owner has.
@@ -1073,64 +1046,6 @@ private fun FitWidthToggle(
 }
 
 /**
- * What the fit is doing right now, in one line under the header.
- *
- * **Everything here was observed.** The count is the one the laptop measured and sent back — never one
- * computed on this side, which is the guess three attempts at this feature died on. With the setting
- * off, the line describes the window rather than predicting how anything will wrap.
- *
- * Nothing is drawn before the laptop has answered: `enabled == null` means not answered, and the
- * disabled-reason line above already says so in those words.
- *
- * **Drawn ABOVE `TerminalBox`, outside the node it measures.** The design puts it inside the scrolling
- * content, which would slide it away when the owner pans — and, far worse, would put it inside the
- * width that is half the bridge's fit cache key.
- */
-@Composable
-private fun FitNote(fit: FitState) {
-    val text = when {
-        fit.enabled == null -> null
-        // **The height is named only when one is actually held.** `rows` is 0 for a width-only fit
-        // and for a tall one the laptop could not realise - no zmx daemon, the claim lost - and both
-        // of those are honestly described by the line that mentions no height at all.
-        fit.enabled == true && fit.columns > 0 && fit.rows > 0 ->
-            stringResource(R.string.agterm_fit_note_on_tall, fit.columns, fit.rows)
-        fit.enabled == true && fit.columns > 0 ->
-            stringResource(R.string.agterm_fit_note_on, fit.columns)
-        // Fitted, but the count has not arrived on this reply. Saying "0 columns" would be a number
-        // nobody measured; saying nothing about the count is the honest half of the same sentence.
-        fit.enabled == true -> stringResource(R.string.agterm_fit_note_on_unmeasured)
-        else -> stringResource(R.string.agterm_fit_note_off)
-    } ?: return
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                start = FitToPhone.TERMINAL_HORIZONTAL_PADDING_DP.dp,
-                end = 12.dp,
-                top = 4.dp,
-                bottom = 6.dp,
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(
-            painter = painterResource(if (fit.enabled == true) AppIcons.FitWidthOn else AppIcons.FitWidthOff),
-            contentDescription = null,
-            tint = AppTheme.colors.onSurfaceSubtle,
-            modifier = Modifier.size(14.dp),
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = AppTheme.colors.onSurfaceSubtle,
-            modifier = Modifier.testTag(TAG_FIT_NOTE),
-        )
-    }
-}
-
-/**
  * The one note, floating over the top of the terminal.
  *
  * See [Notice] for what may appear here and what may not. In short: this surface carries what the app
@@ -1304,62 +1219,6 @@ private fun NoticeCard(notice: Notice?, onDismiss: () -> Unit) {
                 contentDescription = stringResource(R.string.agterm_link_dismiss),
                 tint = content.copy(alpha = 0.7f),
                 modifier = Modifier.size(16.dp),
-            )
-        }
-    }
-}
-
-/**
- * That something is connected, and to what.
- *
- * **The address, never a name.** The mock draws the laptop's hostname; the phone holds no name for
- * the laptop, only the host it dials — see the [AgtermScreen] parameter. Drawing a name would be
- * inventing a fact about the owner's machine, which is the rule [copyFor] has always held.
- *
- * The dot is green because this composable is only reached from [AgtermUiState.Sessions] — the laptop
- * answered, and that is an observation rather than an assumption. Every other state draws its own
- * screen instead of this row.
- */
-@Composable
-private fun ConnectionRow(laptop: String, sessions: Int, onDisconnect: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, bottom = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .background(AppTheme.colors.success, CircleShape)
-                .testTag(TAG_CONNECTED_DOT),
-        )
-        Text(
-            // Monospace, like the workspace and session names: this is a machine address.
-            //
-            // Two strings rather than one with the address left empty. Formatting a blank in and
-            // trimming the separator off afterwards is copy assembled by cutting punctuation off
-            // other copy, and it breaks the moment a translator moves the separator.
-            text = if (laptop.isEmpty()) {
-                pluralStringResource(R.plurals.agterm_connected_count, sessions, sessions)
-            } else {
-                pluralStringResource(R.plurals.agterm_connected, sessions, laptop, sessions)
-            },
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = TerminalFontFamily),
-            color = AppTheme.colors.onSurfaceSubtle,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).testTag(TAG_CONNECTED_TO),
-        )
-        // **A button that looks like one.** This was a line of blue text pretending to be a control,
-        // which is the same complaint as the Fit toggle being an icon nobody could read.
-        OutlinedButton(
-            onClick = onDisconnect,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            modifier = Modifier.heightIn(min = 36.dp).testTag(TAG_DISCONNECT),
-        ) {
-            Text(
-                text = stringResource(R.string.agterm_action_disconnect),
-                style = MaterialTheme.typography.labelLarge,
             )
         }
     }
@@ -1773,28 +1632,70 @@ private fun SessionRow(
 }
 
 /**
- * The reviews and pages open over a session, each a button that brings its pane here.
- *
- * One per pane, because the pane is what moves: two reviews on it arrive together. Nothing at all for a
- * bridge that does not carry pages, which reports none.
+ * The pages to offer for a session: one per pane, because the pane is what moves and two reviews on it
+ * arrive together. A review names it, because a command is waiting for one. Empty for a bridge that does
+ * not carry pages.
  */
+private fun BridgeSession.offeredPages() = pages.sortedByDescending { it.review }.distinctBy { it.pane }
+
 @Composable
-private fun ReviewLabels(session: BridgeSession, modifier: Modifier = Modifier, onOpen: (Pane) -> Unit) {
+private fun pageLabel(review: Boolean, title: String): String {
+    val (untitled, titled) = if (review) R.string.pane_open_untitled to R.string.pane_open_review
+        else R.string.pane_open_page_untitled to R.string.pane_open_page
+    return if (title.isEmpty()) stringResource(untitled) else stringResource(titled, title)
+}
+
+/** The reviews and pages open over the session on screen: a second header line for each, under the first. */
+@Composable
+private fun ReviewBars(session: BridgeSession, onOpen: (Pane) -> Unit) {
     val openHere = stringResource(R.string.pane_open_a11y)
-    // One label opens the whole pane. A review names it, because a command is waiting for one.
-    session.pages.sortedByDescending { it.review }.distinctBy { it.pane }.forEach { page ->
-        val (untitled, titled) = if (page.review) R.string.pane_open_untitled to R.string.pane_open_review
-            else R.string.pane_open_page_untitled to R.string.pane_open_page
+    session.offeredPages().forEach { page ->
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .clickable(onClickLabel = openHere) { onOpen(page.pane) }
+                .padding(horizontal = 16.dp)
+                .testTag("$TAG_REVIEW_LABEL:${page.pane.wire}"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                painter = painterResource(AppIcons.Chat),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = pageLabel(page.review, page.title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = stringResource(R.string.pane_open),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+/** The same pages on a row of the list, each a button that brings its pane here. */
+@Composable
+private fun ReviewLabels(session: BridgeSession, onOpen: (Pane) -> Unit) {
+    val openHere = stringResource(R.string.pane_open_a11y)
+    session.offeredPages().forEach { page ->
         AssistChip(
             onClick = { onOpen(page.pane) },
             label = {
-                Text(
-                    if (page.title.isEmpty()) stringResource(untitled) else stringResource(titled, page.title),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(pageLabel(page.review, page.title), maxLines = 1, overflow = TextOverflow.Ellipsis)
             },
-            modifier = modifier
+            modifier = Modifier
                 .testTag("$TAG_REVIEW_LABEL:${page.pane.wire}")
                 .semantics { onClick(label = openHere) { onOpen(page.pane); true } },
         )
@@ -1917,7 +1818,6 @@ private val CardBottomShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd 
 private val RowShape = RoundedCornerShape(16.dp)
 private val BadgeShape = RoundedCornerShape(9.dp)
 
-internal const val TAG_DISCONNECT = "agterm_disconnect"
 internal const val TAG_BACK = "agterm_back"
 
 /** The way into Settings, in the slot the back arrow occupies inside a session. */
@@ -1943,10 +1843,6 @@ internal const val TAG_GROUP_ATTENTION = "agterm_group_attention"
 /** One session's state dot. */
 internal const val TAG_REVIEW_LABEL = "agterm_review_label"
 internal const val TAG_STATUS_DOT = "agterm_status_dot"
-/** The connection row's live dot and its address line. */
-internal const val TAG_CONNECTED_DOT = "agterm_connected_dot"
-internal const val TAG_CONNECTED_TO = "agterm_connected_to"
-/** The one-line note under the header saying what the fit is doing. */
 /**
  * Which pane the phone is showing, and the control that changes it.
  *
@@ -2024,7 +1920,6 @@ private fun PaneToggle(
  * One tag, because the control is one icon now. The segmented pair it replaced had a tag per half.
  */
 const val TAG_PANE_TOGGLE = "agterm_pane_toggle"
-internal const val TAG_FIT_NOTE = "agterm_fit_note"
 /** The one note over the terminal, and the control that puts it away. */
 internal const val TAG_NOTICE = "agterm_notice"
 internal const val TAG_NOTICE_DISMISS = "agterm_notice_dismiss"

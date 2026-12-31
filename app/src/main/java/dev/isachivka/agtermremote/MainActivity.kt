@@ -8,14 +8,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.isachivka.agtermremote.agterm.AgtermHost
+import dev.isachivka.agtermremote.agterm.agtermViewModel
 import dev.isachivka.agtermremote.pairing.PairedLaptop
 import dev.isachivka.agtermremote.pairing.PhoneIdentity
 import dev.isachivka.agtermremote.settings.LaptopSettings
@@ -28,6 +32,7 @@ import dev.isachivka.agtermremote.ui.nav.Screen
 import dev.isachivka.agtermremote.ui.nav.Start
 import dev.isachivka.agtermremote.ui.nav.startDestination
 import dev.isachivka.agtermremote.ui.theme.AppTheme
+import kotlinx.coroutines.flow.drop
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,6 +87,9 @@ fun App(modifier: Modifier = Modifier) {
     // not write it either - the enrolment does, on success, and nothing else does at all.
     val pairedLaptop = remember(context) { PairedLaptop(context) }
 
+    // The terminal's connection, held here because Settings shows it and ends it too.
+    val terminal = agtermViewModel()
+
     // rememberSaveable so a rotation does not bounce the owner out of settings mid-pair - and note
     // that this initialiser runs ONCE, on the first composition and never after a restore, which is
     // exactly the behaviour wanted: pairing completing, or the process being killed on the terminal,
@@ -127,6 +135,10 @@ fun App(modifier: Modifier = Modifier) {
                 )
             }
 
+            // A moved or forgotten laptop must not be answered over the connection to the old one.
+            LaunchedEffect(laptop) { snapshotFlow { laptop.laptop }.drop(1).collect { terminal.pairingChanged() } }
+            val connection by terminal.sessions.state.collectAsStateWithLifecycle()
+
             SettingsScreen(
                 onBack = { stack = stack.pop() },
                 modifier = modifier,
@@ -134,11 +146,15 @@ fun App(modifier: Modifier = Modifier) {
                     LaptopSection(
                         settings = laptop,
                         store = pairedLaptop,
+                        connection = connection,
+                        onDisconnect = { terminal.sessions.disconnect() },
+                        onConnect = { terminal.sessions.refresh() },
                         // Where a freshly paired phone goes: back to the terminal if it came from
                         // there, and onto a fresh terminal stack if the app opened on this screen
                         // because nothing was paired yet. The second case is the one that left the
                         // first real install sitting on a receipt with no way forward.
                         onPaired = {
+                            terminal.pairingChanged()
                             stack = if (stack.canPop) stack.pop() else BackStack.initialFor(Start.Terminal)
                         },
                     )

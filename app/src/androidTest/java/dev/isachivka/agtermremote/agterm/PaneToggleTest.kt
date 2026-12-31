@@ -68,7 +68,7 @@ class PaneToggleTest {
             fit = FitState(enabled = null, columns = 0),
             typing = TypingState.Closed,
             onOpenTyping = {}, onCloseTyping = {}, onDraftChange = {}, onSendText = {}, onSendKey = {},
-            onPickFile = {}, onDisconnect = {}, onPair = {}, onOpenSettings = {},
+            onPickFile = {}, onPair = {}, onOpenSettings = {},
             paneShown = shown,
             onVoice = onVoice,
             onTogglePane = onTogglePane,

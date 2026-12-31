@@ -9,14 +9,20 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,22 +31,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.isachivka.agtermremote.R
+import dev.isachivka.agtermremote.agterm.AgtermUiState
+import dev.isachivka.agtermremote.agterm.TerminalFontFamily
 import dev.isachivka.agtermremote.pairing.Fingerprint
 import dev.isachivka.agtermremote.pairing.PairedLaptop
 import dev.isachivka.agtermremote.pairing.PairingHost
@@ -71,6 +82,10 @@ fun LaptopSection(
     store: PairedLaptop,
     modifier: Modifier = Modifier,
     onPaired: () -> Unit = {},
+    /** The terminal's connection, for the row at the top; null draws no row. */
+    connection: AgtermUiState? = null,
+    onDisconnect: () -> Unit = {},
+    onConnect: () -> Unit = {},
 ) {
     val laptop = settings.laptop
     if (laptop == null) {
@@ -92,6 +107,7 @@ fun LaptopSection(
     val focus = LocalFocusManager.current
 
     Panel(modifier = modifier) {
+        if (connection != null) ConnectionRow(laptop.host, connection, onDisconnect, onConnect)
         Title(R.string.settings_address_title)
         Body(R.string.settings_address_body)
         OutlinedTextField(
@@ -135,6 +151,54 @@ fun LaptopSection(
             label = R.string.settings_unpair,
             tag = TAG_UNPAIR,
         )
+    }
+}
+
+/**
+ * Whether the terminal is connected, to what, and the way to end or start it.
+ *
+ * **The address, never a name**: the pairing payload carries none. The dot is green only over a list the
+ * laptop sent, which is an observation rather than an assumption.
+ */
+@Composable
+private fun ConnectionRow(host: String, state: AgtermUiState, onDisconnect: () -> Unit, onConnect: () -> Unit) {
+    val listed = state as? AgtermUiState.Sessions
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier.size(8.dp).background(
+                if (listed != null) AppTheme.colors.success else AppTheme.colors.onSurfaceSubtle,
+                CircleShape,
+            ),
+        )
+        Text(
+            text = if (listed != null) {
+                pluralStringResource(R.plurals.agterm_connected, listed.sessions.size, host, listed.sessions.size)
+            } else {
+                stringResource(R.string.agterm_not_connected, host)
+            },
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = TerminalFontFamily),
+            color = AppTheme.colors.onSurfaceSubtle,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).testTag(TAG_CONNECTED_TO),
+        )
+        OutlinedButton(
+            onClick = if (listed != null) onDisconnect else onConnect,
+            enabled = state != AgtermUiState.Loading,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.heightIn(min = 36.dp).testTag(TAG_DISCONNECT),
+        ) {
+            Text(
+                text = stringResource(
+                    if (listed != null) R.string.agterm_action_disconnect else R.string.agterm_action_connect,
+                ),
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
     }
 }
 
@@ -361,6 +425,8 @@ private fun Body(text: Int) {
     )
 }
 
+const val TAG_CONNECTED_TO = "settings_connected_to"
+const val TAG_DISCONNECT = "settings_disconnect"
 const val TAG_ADDRESS = "settings_address"
 const val TAG_ADDRESS_SAVE = "settings_address_save"
 const val TAG_NOTE = "settings_note"
