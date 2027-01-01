@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/isachivka/agterm-remote/compare/v0.19.0...v0.20.0) (2027-01-01)
+
+
+### Features
+
+* **app:** show a review in place of the terminal it covers ([#163](https://github.com/isachivka/agterm-remote/issues/163)) ([23521b4](https://github.com/isachivka/agterm-remote/commit/23521b4aba77fc00a41c0f13693d307874cedaea))
+
 ## [0.19.0](https://github.com/isachivka/agterm-remote/compare/v0.18.1...v0.19.0) (2027-01-01)
 
 
