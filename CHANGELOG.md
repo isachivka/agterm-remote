@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/isachivka/agterm-remote/compare/v0.20.0...v0.21.0) (2027-01-01)
+
+
+### Features
+
+* open localhost pages on the phone ([#165](https://github.com/isachivka/agterm-remote/issues/165)) ([f998e00](https://github.com/isachivka/agterm-remote/commit/f998e0022517b2e7291b7386751ee90bd2889a94))
+
 ## [0.20.0](https://github.com/isachivka/agterm-remote/compare/v0.19.0...v0.20.0) (2027-01-01)
 
 
