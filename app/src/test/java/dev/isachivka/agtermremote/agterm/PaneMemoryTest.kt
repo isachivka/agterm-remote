@@ -83,6 +83,30 @@ class PaneMemoryTest {
         assertEquals("he was put back in the left pane he had left", Pane.Right, sessions.paneShown.value)
     }
 
+    /** The bridge's own JSON, so that the two new fields are read as it writes them. */
+    @Test
+    fun `a session picked from the list opens on the pane with a page over it`() = runBlocking {
+        fun paged(id: String, page: String) = row(id, true).dropLast(1) + ""","pages":[{"id":"p","kind":"review","title":"T",$page}]}"""
+        val sessions = holder(
+            listing(
+                paged("A", """"pane":"right""""),
+                paged("B", """"pane":"left","wide":true"""),
+                paged("C", """"pane":"right","hidden":true"""),
+            ),
+            ok, screen, ok, screen, ok, screen,
+        )
+        sessions.refresh()
+        sessions.settled()
+
+        sessions.open(sessions.rowFor("A"))
+        assertEquals("the page waits on the right", Pane.Right, sessions.paneShown.value)
+        sessions.open(sessions.rowFor("B"))
+        assertEquals(Pane.Left, sessions.paneShown.value)
+        assertEquals("one page over both", Pane.Left, sessions.rowFor("B").coverOf(Pane.Right))
+        sessions.open(sessions.rowFor("C"))
+        assertEquals("a page hidden on the Mac calls nobody", Pane.Left, sessions.paneShown.value)
+    }
+
     /**
      * **A pane does not carry across sessions**, which is the rule the memory is not allowed to break.
      *

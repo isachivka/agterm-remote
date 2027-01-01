@@ -16,7 +16,8 @@ Two programs that put a Mac's agterm sessions on an Android phone:
   pane splits.
 
 A review or a page open over a session (`agtermctl review open`, `session overlay open --html`, `--url`,
-`--markdown`, `--text`, `--image`) can be opened and answered on the phone too, with agterm 0.50.0 or later. What such a
+`--markdown`, `--text`, `--image`) can be opened and answered on the phone too, with agterm 0.50.0 or later. It covers its
+pane there as it does on the Mac, and back leaves it open. What such a
 page may do there is in [SECURITY.md](SECURITY.md).
 
 Pairing is one QR code shown by the Mac app and scanned by the phone. After that the two hold each
@@ -29,7 +30,7 @@ to close it.
 
 ## Voice
 
-Tap the microphone beside the keyboard in an open Android session: a panel under the terminal talks to its left pane, with the microphone you pick on it. You can also open **Voice** above the session list and choose a session. The paired Mac runs the speech adapters. Its menu also offers an independent local microphone and session selector. See [voice setup and architecture](speech/README.md) for prerequisites.
+Tap the microphone beside the keyboard in an open Android session: a panel under the terminal talks to its left pane, with the microphone you pick on it. The paired Mac runs the speech adapters. Its menu also offers an independent local microphone and session selector. See [voice setup and architecture](speech/README.md) for prerequisites.
 
 ## agterm is a prerequisite
 

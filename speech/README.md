@@ -1,10 +1,10 @@
 # Voice in Agterm Remote
 
-Tap the microphone beside the keyboard to open Voice for the current session’s left pane. If it is unavailable, refresh or choose another session. Opening **Voice** from the session list still uses your last manual selection. Enable the microphone, then hold **Hold to talk** and release to send. Stay on this screen to listen. Backgrounding the app cancels a touchscreen recording. The screen stays awake while visible. The phone remembers its own selection. On the Mac, use **Voice → Session** and **Turn On Mac Mic** for independent local speech. Changing the phone's target never changes the Mac's selection.
+Tap the microphone beside the keyboard in an open session. A panel under the terminal talks to that session’s left pane and reconnects by itself. Pick the microphone on the panel, then hold **Hold to talk** and release to send. Keep the panel open to listen. Backgrounding the app cancels a touchscreen recording. The screen stays awake while visible. The phone remembers the microphone. On the Mac, use **Voice → Session** and **Turn On Mac Mic** for independent local speech. Changing the phone's target never changes the Mac's selection.
 
 ## Headset mode on Android
 
-Connect your headset with call and media audio enabled. Choose a session in **Voice**, allow microphone access and tap **Headset · screen off**. Choose an input before locking the screen.
+Connect your headset with call and media audio enabled. Open the voice panel of a session, allow microphone access, pick an input and tap **Headset · screen off** before locking the screen.
 
 - **AirPods mic** uses the Bluetooth voice input profile. Allow Nearby devices access when prompted. Press the stem once, wait for the recording beep, speak, then press again to send. Wait for the ready cue before locking the phone. Recording only begins after the app verifies a stable headset input. It never switches to phone capture on failure.
 - **Phone mic** records on the phone and keeps both headset presses in media mode.

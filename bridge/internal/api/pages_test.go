@@ -73,7 +73,7 @@ func TestSessionsListTheirPages(t *testing.T) {
 	if !got.OK || len(got.Sessions) != 3 {
 		t.Fatalf("got %+v", got)
 	}
-	want := []Page{{ID: "o1", Kind: "review", Pane: "left", Title: "The plan"},
+	want := []Page{{ID: "o1", Kind: "review", Pane: "left", Wide: true, Title: "The plan"},
 		{ID: "o2", Kind: "html", Pane: "right", Title: "report.html", Hidden: true}}
 	pages := got.Sessions[0].Pages
 	if len(pages) != 2 || pages[0] != want[0] || pages[1] != want[1] {

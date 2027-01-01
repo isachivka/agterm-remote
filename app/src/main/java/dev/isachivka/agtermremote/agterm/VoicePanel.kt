@@ -55,6 +55,8 @@ internal fun VoicePanel(
     open: () -> BridgeConnection?,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The talk button is held, or is no longer. */
+    onRecording: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("voice", Context.MODE_PRIVATE) }
@@ -86,7 +88,7 @@ internal fun VoicePanel(
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val problem = notice ?: headset.error
             if (headset.active) HeadsetSection(headset, problem, choose)
-            else TalkSection(session, open, mic, problem, choose, onClose)
+            else TalkSection(session, open, mic, problem, choose, onClose, onRecording)
         }
     }
 }
@@ -99,6 +101,7 @@ private fun TalkSection(
     problem: String?,
     onMic: (MicSource) -> Unit,
     onClose: () -> Unit,
+    onRecording: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -110,6 +113,11 @@ private fun TalkSection(
     val scope = rememberCoroutineScope()
     val ack = rememberSaveable { mutableStateOf("") }
     val talk = remember { VoiceTalk(scope, ack).apply { play = { play(context, it) } } }
+    val recordingChanged by rememberUpdatedState(onRecording)
+    DisposableEffect(talk.recording) {
+        recordingChanged(talk.recording)
+        onDispose { recordingChanged(false) }
+    }
     var granted by remember { mutableStateOf(context.allows(Manifest.permission.RECORD_AUDIO)) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         granted = it
@@ -218,7 +226,7 @@ private fun HeadsetSection(state: HeadsetState, problem: String?, onMic: (MicSou
 
 /** What the headset session needs said, and the two things that can be done about a missed reply. */
 @Composable
-internal fun HeadsetNotes(state: HeadsetState) {
+private fun HeadsetNotes(state: HeadsetState) {
     val context = LocalContext.current
     val note: @Composable (String) -> Unit = {
         Text(it, fontSize = 14.sp, lineHeight = 21.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

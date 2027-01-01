@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -370,10 +372,10 @@ class ReviewScreen(private val ctx: Context, private val pageId: String, private
     }
 }
 
-/** A review in a page's place. */
+/** A review in a page's place. [belowError]: what else to offer when it did not load. */
 @Composable
 fun ReviewPane(page: String, title: String, review: ReviewReplica, onLoad: (WebLoad) -> Unit, onLeave: () -> Unit,
-               onScreen: (ReviewScreen?) -> Unit, modifier: Modifier = Modifier) {
+               onScreen: (ReviewScreen?) -> Unit, modifier: Modifier = Modifier, belowError: @Composable () -> Unit = {}) {
     val ctx = LocalContext.current
     val colors = pageColors()
     val screen = remember(review) { ReviewScreen(ctx, page, review, colors) }
@@ -390,13 +392,14 @@ fun ReviewPane(page: String, title: String, review: ReviewReplica, onLoad: (WebL
         val web = screen.web
         if (web != null) key(web) { AndroidView({ web }, Modifier.fillMaxSize().testTag(TAG_REVIEW_WEB)) }
         val failure = screen.failure
-        if (failure != null) Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp).testTag(TAG_REVIEW_ERROR),
+        if (failure != null) Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(24.dp).testTag(TAG_REVIEW_ERROR),
             verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Text(stringResource(R.string.page_load_failed), style = MaterialTheme.typography.titleMedium)
             Text(failure.get(ctx), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             // the page usually asks "discard the notes?", and there is no page
             screen.notice?.let { Text(it.get(ctx), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
             Button(onClick = { screen.load() }, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.page_reload)) }
+            belowError()
         } else if (screen.loading) CircularProgressIndicator()
     }
     screen.link?.let { OutsideLink(it) { screen.link = null } }

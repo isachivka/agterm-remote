@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
@@ -193,13 +194,13 @@ fun AgtermScreen(
     limits: LimitsState = LimitsState(),
     /** The card's refresh button: asks the bridge past its cache. */
     onRefreshLimits: () -> Unit = {},
-    /** The full voice screen, from the list. */
-    onVoice: () -> Unit = {},
     /** What voice shows under the open terminal. The typing bar takes its place while it is up. */
     voice: VoiceChrome = VoiceChrome.Closed,
     /** Opens or closes the voice panel of the session on the screen. */
     onVoicePanel: (Boolean) -> Unit = {},
     voicePanel: @Composable (BridgeSession) -> Unit = {},
+    /** A page waits over the pane that is not shown. */
+    waiting: Boolean = false,
     /** Takes the pane from the Mac to show its review here. Offered only where there is one. */
     onOpenReview: (BridgeSession, Pane) -> Unit = { _, _ -> },
 ) {
@@ -310,9 +311,6 @@ fun AgtermScreen(
                     )
                 }
             } else {
-                if (state is AgtermUiState.Sessions) {
-                    androidx.compose.material3.TextButton(onClick = onVoice) { Text("Voice") }
-                }
                 IconButton(
                     onClick = onOpenSettings,
                     modifier = Modifier.testTag(TAG_OPEN_SETTINGS),
@@ -423,7 +421,7 @@ fun AgtermScreen(
                 //
                 // Before Fit rather than after, because it changes what the terminal SHOWS, and Fit
                 // changes how wide it is. The one that decides what you are looking at comes first.
-                PaneToggle(shown = paneShown, onTogglePane = onTogglePane)
+                PaneToggle(shown = paneShown, waiting = waiting, onTogglePane = onTogglePane)
                 FitWidthToggle(boxWidthDp, characterWidthMilliDp, fit, { fitDisabledReason = it }, onFitToPhone, onRestoreWindow)
                 VoiceToggle(voiceShown) { open ->
                     if (open) {
@@ -487,8 +485,6 @@ fun AgtermScreen(
                     .testTag(TAG_FIT_DISABLED_REASON),
             )
         }
-
-        if (watching != null) ReviewBars(watching) { onOpenReview(watching, it) }
 
         when (state) {
             AgtermUiState.Loading -> Loading()
@@ -1686,47 +1682,7 @@ private fun pageLabel(review: Boolean, title: String): String {
     return if (title.isEmpty()) stringResource(untitled) else stringResource(titled, title)
 }
 
-/** The reviews and pages open over the session on screen: a second header line for each, under the first. */
-@Composable
-private fun ReviewBars(session: BridgeSession, onOpen: (Pane) -> Unit) {
-    val openHere = stringResource(R.string.pane_open_a11y)
-    session.offeredPages().forEach { page ->
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .clickable(onClickLabel = openHere) { onOpen(page.pane) }
-                .padding(horizontal = 16.dp)
-                .testTag("$TAG_REVIEW_LABEL:${page.pane.wire}"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                painter = painterResource(AppIcons.Chat),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-            Text(
-                text = pageLabel(page.review, page.title),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = stringResource(R.string.pane_open),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-    }
-}
-
-/** The same pages on a row of the list, each a button that brings its pane here. */
+/** The pages on a row of the list, each a button that brings its pane here. */
 @Composable
 private fun ReviewLabels(session: BridgeSession, onOpen: (Pane) -> Unit) {
     val openHere = stringResource(R.string.pane_open_a11y)
@@ -1924,8 +1880,10 @@ internal const val TAG_STATUS_DOT = "agterm_status_dot"
  * would be decoration, and no third picture to draw.
  */
 @Composable
-private fun PaneToggle(
+internal fun PaneToggle(
     shown: Pane,
+    /** A page waits over the other pane. */
+    waiting: Boolean,
     onTogglePane: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1940,18 +1898,38 @@ private fun PaneToggle(
         onCheckedChange = { onTogglePane() },
         modifier = modifier.testTag(TAG_PANE_TOGGLE),
     ) {
-        Icon(
-            painter = painterResource(
-                if (shown == Pane.Left) AppIcons.PaneLeft else AppIcons.PaneRight,
-            ),
-            // **Says which pane it IS showing and what pressing does**, because the glyph carries the
-            // state and a screen reader cannot see it. Naming only the destination would be the
-            // chevron ambiguity again, in the one place nobody would notice it.
-            contentDescription = stringResource(
-                if (shown == Pane.Left) R.string.agterm_pane_left_a11y else R.string.agterm_pane_right_a11y,
-            ),
-            tint = MaterialTheme.colorScheme.onSurface,
-        )
+        Box {
+            Icon(
+                painter = painterResource(
+                    if (shown == Pane.Left) AppIcons.PaneLeft else AppIcons.PaneRight,
+                ),
+                // **Says which pane it IS showing and what pressing does**, because the glyph carries the
+                // state and a screen reader cannot see it. Naming only the destination would be the
+                // chevron ambiguity again, in the one place nobody would notice it.
+                contentDescription = stringResource(
+                    when {
+                        shown == Pane.Left && waiting -> R.string.agterm_pane_left_waiting_a11y
+                        shown == Pane.Left -> R.string.agterm_pane_left_a11y
+                        waiting -> R.string.agterm_pane_right_waiting_a11y
+                        else -> R.string.agterm_pane_right_a11y
+                    },
+                ),
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+            if (waiting) {
+                // Ringed in the header's own colour, so that it reads as lying on the glyph.
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 5.dp, y = (-4).dp)
+                        .size(14.dp)
+                        .background(MaterialTheme.colorScheme.background, CircleShape)
+                        .padding(2.dp)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape)
+                        .testTag(TAG_PANE_WAITS),
+                )
+            }
+        }
     }
 }
 
@@ -1962,6 +1940,8 @@ private fun PaneToggle(
  * One tag, because the control is one icon now. The segmented pair it replaced had a tag per half.
  */
 const val TAG_PANE_TOGGLE = "agterm_pane_toggle"
+/** The dot on it: a page waits over the other pane. */
+const val TAG_PANE_WAITS = "agterm_pane_waits"
 /** The one note over the terminal, and the control that puts it away. */
 internal const val TAG_NOTICE = "agterm_notice"
 internal const val TAG_NOTICE_DISMISS = "agterm_notice_dismiss"

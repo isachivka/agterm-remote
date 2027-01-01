@@ -3,6 +3,7 @@ package dev.isachivka.agtermremote.agterm
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -11,7 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -24,7 +30,9 @@ import kotlinx.coroutines.withContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.isachivka.agtermremote.R
 import dev.isachivka.agtermremote.pages.MissedNotice
+import dev.isachivka.agtermremote.pages.PaneActions
 import dev.isachivka.agtermremote.pages.PaneScreen
 import dev.isachivka.agtermremote.pages.PaneVisitViewModel
 import dev.isachivka.agtermremote.pairing.PairedLaptop
@@ -37,8 +45,8 @@ fun agtermViewModel(): AgtermViewModel {
     return viewModel(factory = viewModelFactory { initializer { AgtermViewModel(context) } })
 }
 
-/** How old the labels of pages over an open session may be. */
-private const val LABELS_MS = 10_000L
+/** How long a page opened on the Mac may go unseen over an open session. */
+private const val LABELS_MS = 5_000L
 
 /**
  * Assembles the module: the paired profile, the phone's own key, the connection, the screen.
@@ -93,6 +101,34 @@ fun AgtermHost(
         }
     }
 
+    val renaming by sessions.renaming.collectAsStateWithLifecycle()
+
+    // The platform's picker, as with pairing: no permission, no dependency, and the owner already knows
+    // how it works. `OpenMultipleDocuments` rather than `GetContent` because it gives stable URIs we
+    // can read the display name from, which is the basename the bridge sanitises - and *multiple*
+    // because one pick per photograph was the whole complaint. The list comes back in
+    // the order he tapped, and that is the order the paths take in the box.
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            // Read on a background thread: a file is up to sixteen megabytes and the main thread is
+            // drawing a terminal. The bytes never touch disk on this side and are not logged.
+            scope.launch {
+                val picked = withContext(Dispatchers.IO) { uris.mapNotNull { readPicked(context, it) } }
+                if (picked.isNotEmpty()) sessions.sendFiles(picked)
+            }
+        }
+    }
+
+    // Which session has its voice panel open. By id, so the next session never opens with a live microphone button.
+    val voiceSession = androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    val headset by HeadsetService.state.collectAsStateWithLifecycle()
+    var recording by remember { mutableStateOf(false) }
+
+    val visits: PaneVisitViewModel = viewModel(
+        factory = viewModelFactory { initializer { context.applicationContext.let { app -> PaneVisitViewModel(app) { connect(app) } } } },
+    )
     // **Coming back to this screen re-asks the one question only the settings screen can change.**
     //
     // `NotPaired` is deliberately not a list - refreshing under a screen with a button on it would
@@ -113,61 +149,22 @@ fun AgtermHost(
     //
     // Except a Disconnect the owner pressed. The button is in Settings, so they come back here right
     // after it, and asking again would undo it. A new pairing does not wait here: see pairingChanged.
-    LaunchedEffect(Unit) { if (!listOnScreen && state != AgtermUiState.Disconnected) sessions.refresh() }
-    val renaming by sessions.renaming.collectAsStateWithLifecycle()
-
-    // The platform's picker, as with pairing: no permission, no dependency, and the owner already knows
-    // how it works. `OpenMultipleDocuments` rather than `GetContent` because it gives stable URIs we
-    // can read the display name from, which is the basename the bridge sanitises - and *multiple*
-    // because one pick per photograph was the whole complaint. The list comes back in
-    // the order he tapped, and that is the order the paths take in the box.
-    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) {
-            // Read on a background thread: a file is up to sixteen megabytes and the main thread is
-            // drawing a terminal. The bytes never touch disk on this side and are not logged.
-            scope.launch {
-                val picked = withContext(Dispatchers.IO) { uris.mapNotNull { readPicked(context, it) } }
-                if (picked.isNotEmpty()) sessions.sendFiles(picked)
-            }
-        }
+    //
+    // And except an open session, which a rotation brings here again.
+    LaunchedEffect(Unit) {
+        val open = (state as? AgtermUiState.Sessions)?.watching != null
+        // A page that is still here while its link heals: the healing brings its session back, a refresh only the list.
+        if (!listOnScreen && !open && visits.visit == null && state != AgtermUiState.Disconnected) sessions.refresh()
     }
 
-    val voice = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-    // Which session has its voice panel open. By id, so the next session never opens with a live microphone button.
-    val voiceSession = androidx.compose.runtime.saveable.rememberSaveable {
-        androidx.compose.runtime.mutableStateOf<String?>(null)
-    }
-    val headset by HeadsetService.state.collectAsStateWithLifecycle()
-    if (voice.value) {
-        VoiceScreen(open = { connect(context) }, back = { voice.value = false })
-        return
-    }
-
-    val visits: PaneVisitViewModel = viewModel(
-        factory = viewModelFactory { initializer { context.applicationContext.let { app -> PaneVisitViewModel(app) { connect(app) } } } },
-    )
     LifecycleStartEffect(visits) {
         visits.visible()
         onStopOrDispose { visits.hidden() }
     }
     MissedNotice(visits.notices, visits::read)
-    visits.visit?.let { visit ->
-        PaneScreen(
-            visit = visit,
-            live = checkNotNull(visits.live),
-            onClose = {
-                visits.close()
-                // The label of a page that is over must not stay on its row.
-                sessions.refreshPages()
-            },
-            onAgain = { visits.again() },
-            modifier = modifier,
-        )
-        return
-    }
-
     // A page may open or close on the Mac while its session is on the screen, and the screen's own poll does not say so.
-    val watched = (state as? AgtermUiState.Sessions)?.watching?.id
+    val watching = (state as? AgtermUiState.Sessions)?.watching
+    val watched = watching?.id
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(watched, owner) {
         if (watched != null) owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -178,25 +175,84 @@ fun AgtermHost(
         }
     }
 
+    val toList = {
+        voiceSession.value = null
+        sessions.stopWatching()
+    }
+    // **A page covers its pane here as it does on the Mac**, so the terminal under it is not drawn at all. Only a
+    // recording is let finish first: a page opened on the Mac must not cut a sentence off.
+    val cover = watching?.coverOf(paneShown, visits.passed).takeUnless { recording }
+    val visit = visits.visit
+    LaunchedEffect(watched, paneShown, cover, visit == null) {
+        // No session is also a link that broke and is being healed, and a page outlives that.
+        watching?.let { visits.follow(it, paneShown, cover) }
+    }
+    if (visit != null) {
+        LaunchedEffect(mutation) {
+            // Its note is drawn over the terminal, which is not on the screen.
+            if (mutation == MutationNote.PaneFailed) {
+                Toast.makeText(context, R.string.agterm_notice_pane_failed_body, Toast.LENGTH_LONG).show()
+                sessions.dismissMutationNote()
+            }
+        }
+        val session = watching ?: checkNotNull(visits.session)
+        val past = { page: String? ->
+            visits.pass(visits.holds()?.let(session::pagesWith).orEmpty(), page)
+            if (watching != null) sessions.refreshPages()
+        }
+        // Nothing of one visit, its end included, may be read as another's.
+        key(visit) {
+            PaneScreen(
+                visit = visit,
+                live = checkNotNull(visits.live),
+                session = session,
+                shown = paneShown,
+                waiting = session.waitsBeside(paneShown, visits.passed),
+                actions = PaneActions(
+                    back = {
+                        visits.close()
+                        toList()
+                    },
+                    done = { past(null) },
+                    terminal = past,
+                    again = visits::again,
+                    togglePane = sessions::togglePane,
+                ),
+                modifier = modifier,
+            )
+        }
+        return
+    }
+    if (cover != null) {
+        // One frame, until the effect above has run: the terminal must not flash under its page.
+        Box(modifier.fillMaxSize())
+        return
+    }
+
     AgtermScreen(
-        onOpenReview = { session, pane -> visits.open(session.id, pane) },
-        onVoice = { voice.value = true },
+        onOpenReview = { session, pane ->
+            visits.anew()
+            sessions.watch(session, pane)
+            // Asked for by name, so it comes even if it was hidden on the Mac.
+            visits.open(session, pane)
+        },
         voice = when {
             headset.active -> VoiceChrome.Headset
             watched != null && voiceSession.value == watched -> VoiceChrome.Talk
             else -> VoiceChrome.Closed
         },
+        waiting = watching?.waitsBeside(paneShown, visits.passed) == true,
         onVoicePanel = { open -> voiceSession.value = if (open) watched else null },
         voicePanel = { session ->
-            VoicePanel(session, open = { connect(context) }, onClose = { voiceSession.value = null })
+            VoicePanel(session, open = { connect(context) }, onClose = { voiceSession.value = null }, onRecording = { recording = it })
         },
         state = state,
         onRefresh = { sessions.refresh() },
-        onOpen = { sessions.watch(it) },
-        onCloseSession = {
-            voiceSession.value = null
-            sessions.stopWatching()
+        onOpen = {
+            visits.anew()
+            sessions.open(it)
         },
+        onCloseSession = toList,
         onFitToPhone = { boxWidthDp, charMilliDp, recalibrate ->
             sessions.fitToPhone(boxWidthDp, charMilliDp, recalibrate)
         },

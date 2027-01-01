@@ -7,7 +7,9 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.isachivka.agtermremote.agterm.BridgeConnection
+import dev.isachivka.agtermremote.agterm.BridgeSession
 import dev.isachivka.agtermremote.agterm.Pane
+import dev.isachivka.agtermremote.agterm.coverOf
 import dev.isachivka.agtermremote.pages.web.LivePages
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,12 +22,23 @@ import kotlinx.coroutines.launch
 /**
  * The visit on the screen, if there is one.
  *
- * It is not saved with the screen's state: taking a pane covers it on the Mac, and that is the owner's tap
- * to make, not something an app brought back from the dead does by itself.
+ * It is not saved with the screen's state: taking a pane covers it on the Mac, and that follows from the owner
+ * opening a session here, not from an app brought back from the dead.
  */
 class PaneVisitViewModel(private val app: Context, private val connect: () -> BridgeConnection?) : ViewModel() {
 
     var visit by mutableStateOf<PaneVisit?>(null)
+        private set
+
+    /** The session [visit] belongs to. */
+    var session by mutableStateOf<BridgeSession?>(null)
+        private set
+
+    /** The pane that was on the screen when its page was brought here, which is not always the pane taken: see [coverOf]. */
+    private var shown: Pane? = null
+
+    /** The pages that cover nothing here until the session is opened anew: over, or gone past to the terminal. */
+    var passed by mutableStateOf<Set<String>>(emptySet())
         private set
 
     /** The web pages of [visit]. */
@@ -36,22 +49,60 @@ class PaneVisitViewModel(private val app: Context, private val connect: () -> Br
     var notices by mutableStateOf<List<Int>>(emptyList())
         private set
     private val drafts = mutableMapOf<String, Draft>()
-    private var asked: Pair<String, Pane>? = null
+    private var taken: Pane? = null
     private var last: Job? = null
     private var absence: Job? = null
 
-    fun open(sessionId: String, pane: Pane) {
+    /** The page went back because the app was out of sight, and comes here again with the owner. */
+    private var absent = false
+
+    /** The owner opens a session from the list: whatever is open over it covers it. */
+    fun anew() { passed = emptySet() }
+
+    /**
+     * Brings the page over [now] here, or lets go of the one that is no longer over it.
+     *
+     * [cover] is the pane to take for [now], or null for none. A page that is here stays when the list no longer has it:
+     * the page itself knows first when it is over.
+     */
+    fun follow(session: BridgeSession, now: Pane, cover: Pane?) {
+        val stays = visit != null && this.session?.id == session.id && (taken == cover || shown == now && (cover == null || visit?.answering == true))
+        if (stays) shown = now
+        else if (cover != null) open(session, cover, now)
+        else close()
+    }
+
+    /**
+     * The owner goes on to the terminal under [page], or under what this visit showed and is over. One that showed
+     * nothing was for [listed].
+     */
+    fun pass(listed: Set<String>, page: String? = null) {
+        val seen = visit?.seen.orEmpty()
+        val here = visit?.state?.value?.pages.orEmpty().map { it.offered.id }.toSet()
+        passed = passed + (page?.let(::setOf) ?: (seen - here).ifEmpty { seen }.ifEmpty { listed })
         close()
-        asked = sessionId to pane
+    }
+
+    /** The pane [visit] holds. */
+    fun holds(): Pane? = taken.takeIf { visit != null }
+
+    fun open(session: BridgeSession, pane: Pane, shown: Pane = pane) {
+        close()
+        this.session = session
+        this.shown = shown
+        taken = pane
+        absent = false
         // Its own scope and not this ViewModel's: what was typed last still has to reach the Mac after both are gone.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        val next = PaneVisit(sessionId, pane, connect, scope, after = last, drafts = drafts)
+        val next = PaneVisit(session.id, pane, connect, scope, after = last, drafts = drafts)
         last = next.job
         live = LivePages(app, next, scope)
         visit = next
     }
 
-    fun again() = asked?.let { (session, pane) -> open(session, pane) }
+    fun again() {
+        open(session ?: return, taken ?: return, shown ?: return)
+    }
 
     fun close() {
         val going = visit ?: return
@@ -60,7 +111,7 @@ class PaneVisitViewModel(private val app: Context, private val connect: () -> Br
         val over = going.state.value.over
         going.leave()
         // An end that stayed on the screen was read there.
-        if (over != null && over !is VisitEnd.Done && over !is VisitEnd.Closed) return
+        if (over != null && !over.leadsOn && !absent) return
         viewModelScope.launch { notices = (notices + missedBy(going.state.first { it.over != null })).distinct() }
     }
 
@@ -68,18 +119,23 @@ class PaneVisitViewModel(private val app: Context, private val connect: () -> Br
 
     /**
      * The app went out of sight. A glance at another app keeps the page; a longer absence gives it back,
-     * because the owner may be at the Mac by then.
+     * because the owner may be at the Mac by then. It is here again when they are.
      */
     fun hidden() {
         absence?.cancel()
         absence = viewModelScope.launch {
             delay(ABSENCE_MS)
-            visit?.leave()
+            visit?.takeIf { it.state.value.over == null }?.let {
+                absent = true
+                it.leave()
+            }
         }
     }
 
     fun visible() {
         absence?.cancel()
+        if (absent && visit != null) again()
+        absent = false
     }
 
     override fun onCleared() = close()

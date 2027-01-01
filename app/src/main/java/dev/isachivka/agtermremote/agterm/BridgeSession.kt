@@ -74,8 +74,19 @@ data class BridgeSession(
     val pages: List<SessionPage> = emptyList(),
 )
 
-/** A review or an HTML page open on the Mac. [title] is empty when agterm has none for it. */
-data class SessionPage(val id: String, val review: Boolean, val pane: Pane, val title: String)
+/**
+ * A review or an HTML page open on the Mac. [title] is empty when agterm has none for it.
+ *
+ * [wide] is a page over the whole session; its [pane] is the left one. [hidden] is one put out of sight on the Mac.
+ */
+data class SessionPage(
+    val id: String,
+    val review: Boolean,
+    val pane: Pane,
+    val title: String,
+    val wide: Boolean = false,
+    val hidden: Boolean = false,
+)
 
 /**
  * A session's screen, or the news that it has not changed.

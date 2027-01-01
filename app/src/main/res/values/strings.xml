@@ -295,6 +295,8 @@
     <!-- The right pane may not exist yet, and this press is what brings it into being. Said
          plainly, because a screen reader user gets no glyph and no laptop to look at. -->
     <string name="agterm_pane_left_a11y">Showing the left pane. Switch to the right one, opening it on your laptop if there is none.</string>
+    <string name="agterm_pane_left_waiting_a11y">Showing the left pane. Switch to the right one, where a review or a page is waiting.</string>
+    <string name="agterm_pane_right_waiting_a11y">Showing the right pane. Switch to the left one, where a review or a page is waiting.</string>
     <string name="agterm_pane_right_a11y">Showing the right pane. Switch to the left one.</string>
     <!--
       The connection notes. Two, and both are things the app watched happen - see LinkNote. Neither
@@ -477,8 +479,6 @@
 
     <!-- A pane of the Mac while it is on this phone. Returning it ends nothing: what is open goes on there. -->
     <string name="pane_return">Return to Mac</string>
-    <string name="pane_close">Close</string>
-    <string name="pane_kept_open">Still open on your Mac</string>
     <string name="pane_end_review">End review</string>
     <string name="pane_end_page">End page</string>
     <string name="pane_end_review_title">End this review?</string>
@@ -487,16 +487,16 @@
     <string name="pane_end_page_text">It closes on your Mac too, and a command waiting for it gets no answer. To come back to it later, keep it open.</string>
     <string name="pane_keep_open">Close, keep it open</string>
     <string name="pane_show">Show</string>
+    <string name="pane_terminal">Open the terminal</string>
     <string name="pane_again">Show it here again</string>
     <string name="pane_open_review">Review: %1$s</string>
     <string name="pane_open_untitled">Review</string>
     <string name="pane_open_page">Page: %1$s</string>
     <string name="pane_open_page_untitled">Page</string>
     <string name="pane_answer_sent">Your answer reached the Mac</string>
-    <string name="pane_open">Open</string>
     <string name="pane_open_a11y">Open on this phone</string>
     <string name="pane_review_sent">Your review reached the Mac</string>
-    <string name="pane_cannot_draw">This version of the app cannot show this kind of page. Close it here and open it on your Mac.</string>
+    <string name="pane_cannot_draw">This version of the app cannot show this kind of page. Open it on your Mac.</string>
     <string name="pane_hidden">The page was hidden on your Mac.</string>
     <string name="pane_returned">The page went back to your Mac. The notes you saved are still in it.</string>
     <string name="pane_taken">This pane was taken back on your Mac. The page is open there.</string>

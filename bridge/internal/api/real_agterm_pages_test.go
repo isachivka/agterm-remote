@@ -188,6 +188,10 @@ func TestRealAgtermPages(t *testing.T) {
 	if _, ok := page["source"].(map[string]any)["review"]; !ok {
 		t.Fatalf("the left pane was offered %v, want the review", page["source"])
 	}
+	// The phone tells by these ids which listed pages it has shown.
+	if page["page"] != shown()[0].ID {
+		t.Errorf("the page handed over is %v, the one listed %v", page["page"], shown()[0].ID)
+	}
 	right, rightDone := open("right")
 	other := right.offer()
 	if _, ok := other["source"].(map[string]any)["file"]; !ok {
@@ -195,6 +199,10 @@ func TestRealAgtermPages(t *testing.T) {
 	}
 	if got := right.ask(other, map[string]any{"kind": "resource", "path": html}); !strings.Contains(got, "Live page") {
 		t.Fatalf("the page's file = %q", got)
+	}
+	// The phone covers a pane by this list, so a page must stay in it while a phone shows it.
+	if got := shown(); len(got) != 2 || !got[0].Wide || got[1].Wide || got[1].Pane != "right" {
+		t.Errorf("while both are on phones: %+v", got)
 	}
 	if got := size("left"); got != before {
 		t.Errorf("a view resized the pane from %v to %v", before, got)

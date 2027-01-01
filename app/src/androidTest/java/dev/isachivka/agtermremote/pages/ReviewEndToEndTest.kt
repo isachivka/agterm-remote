@@ -3,6 +3,8 @@ package dev.isachivka.agtermremote.pages
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -12,6 +14,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.isachivka.agtermremote.MainActivity
+import dev.isachivka.agtermremote.agterm.TAG_PANE_TOGGLE
+import dev.isachivka.agtermremote.agterm.TAG_PANE_WAITS
 import dev.isachivka.agtermremote.pages.review.TAG_REVIEW_WEB
 import dev.isachivka.agtermremote.pages.web.TAG_PAGE_WEB
 import dev.isachivka.agtermremote.ui.nav.pairWith
@@ -43,18 +47,26 @@ class ReviewEndToEndTest {
         assumeTrue("no pairing code or reviews; see scripts/review-end-to-end.sh", listOf(code, title, diff, html).none { it == null })
         val page = arguments.getString("page")
         val notes = arguments.getString("notes")
-        assumeTrue("no pages; see scripts/review-end-to-end.sh", page != null && notes != null)
+        val row = arguments.getString("row")
+        assumeTrue("no pages; see scripts/review-end-to-end.sh", page != null && notes != null && row != null)
         compose.pairWith(code!!)
 
         // A page's own button answers the command that opened it, and the page is over on both sides.
         open(page!!, TAG_PAGE_WEB)
         onPage("(() => { const b = document.querySelector('form button'); if (!b) return false; document.querySelector('form input').value = 'from the phone'; b.click(); return true })()")
-        compose.waitUntil(WAIT) { there("agterm_list") }
+        home()
 
-        // Left in the middle of a word: nothing but leaving hands it over.
+        // Left in the middle of a word: nothing but leaving hands it over. The review covers the left pane alone, so the
+        // other one is a terminal, with a dot where the review waits.
         open(diff!!)
         onPage("document.querySelectorAll('.row.added').length > 0")
         noteTheFile("typed on the phone")
+        compose.onNodeWithTag(TAG_PANE_TOGGLE).performClick()
+        compose.waitUntil(WAIT) { there("agterm_typing_open") && there(TAG_PANE_WAITS) }
+        check(!there(TAG_REVIEW_WEB)) { "the review of the left pane covers the right one" }
+        compose.onNodeWithTag(TAG_PANE_TOGGLE).performClick()
+        onPage("document.querySelectorAll('.row.added').length > 0")
+        check(!there(TAG_PANE_WAITS)) { "a dot for the review on the screen" }
         compose.onNodeWithTag(TAG_PANE_RETURN).performClick()
 
         // Markdown whose links work is a kind of page of its own to agterm. Ended here, it is closed on the Mac.
@@ -62,7 +74,7 @@ class ReviewEndToEndTest {
         onPage("document.querySelector('#agterm-page h1')?.textContent === 'Rendered notes'")
         compose.onNodeWithTag(TAG_PANE_CLOSE).performClick()
         compose.onNodeWithTag(TAG_PANE_END).performClick()
-        compose.waitUntil(WAIT) { there("agterm_list") }
+        home()
 
         // Ending asks first, and the question itself offers to close the review and keep it: it is on its row again.
         open(html!!)
@@ -70,11 +82,16 @@ class ReviewEndToEndTest {
         noteTheFile("lost with the review")
         compose.onNodeWithTag(TAG_PANE_CANCEL).performClick()
         compose.onNodeWithTag(TAG_PANE_KEEP).performClick()
-        open(html)
+        // Opened by the session and not by the review's own label, and it is the review that opens. It is over the whole
+        // session, so the other pane shows it too.
+        open(row!!)
+        compose.onNodeWithTag(TAG_PANE_TOGGLE).assertIsOff().performClick()
+        compose.waitUntil(WAIT) { runCatching { compose.onNodeWithTag(TAG_PANE_TOGGLE).assertIsOn() }.isSuccess }
+        check(there(TAG_REVIEW_WEB)) { "the review over the whole session left the right pane free" }
         onPage("(() => { const b = document.querySelector('.bar button.file'); return !!b && !b.disabled })()")
         compose.onNodeWithTag(TAG_PANE_CANCEL).performClick()
         compose.onNodeWithTag(TAG_PANE_END).performClick()
-        compose.waitUntil(WAIT) { there("agterm_list") }
+        home()
 
         open(title!!)
         onPage("(() => { const c = document.querySelectorAll('.choice.one'); if (c.length < 2) return false; c[1].click(); return true })()")
@@ -88,10 +105,21 @@ class ReviewEndToEndTest {
         compose.onNodeWithTag(TAG_PANE_RETURN).performClick()
         open(title)
         onPage(SECOND_IS_CHOSEN)
+        // Turned over once more, and its session is still the one that the terminal comes from afterwards.
+        compose.activityRule.scenario.recreate()
+        onPage(SECOND_IS_CHOSEN)
 
         onPage("(() => { const b = document.querySelector('button.submit, .submit'); if (!b || b.classList.contains('held')) return false; b.click(); return true })()")
         compose.waitUntil(WAIT) { !there(TAG_REVIEW_WEB) && !there(TAG_PANE_WAITING) }
         check(!there(TAG_PANE_OVER)) { "the review ended with a message instead of closing" }
+        home()
+    }
+
+    /** A page that is over leaves its terminal on the screen, and back leads from there to the list. */
+    private fun home() {
+        compose.waitUntil(WAIT) { there("agterm_typing_open") }
+        compose.onNodeWithTag("agterm_back").performClick()
+        compose.waitUntil(WAIT) { there("agterm_list") }
     }
 
     private fun noteTheFile(text: String) {
@@ -99,7 +127,7 @@ class ReviewEndToEndTest {
         onPage("(() => { const a = document.querySelector('.editor textarea'); if (!a) return false; a.value = '$text'; a.dispatchEvent(new Event('input')); return true })()")
     }
 
-    private fun there(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+    private fun there(tag: String) = compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun open(title: String, web: String = TAG_REVIEW_WEB) {
         val label = hasText(title, substring = true)
