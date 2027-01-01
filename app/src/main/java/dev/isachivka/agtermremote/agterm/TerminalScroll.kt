@@ -202,8 +202,10 @@ object TerminalScroll {
         val keyboard: Boolean,
         /** Our own input bar. */
         val bar: Boolean,
+        /** The voice panel, by kind: the headset one is taller, and swapping them moves the viewport. */
+        val voice: VoiceChrome = VoiceChrome.Closed,
     ) {
-        val anyPresent: Boolean get() = keyboard || bar
+        val anyPresent: Boolean get() = keyboard || bar || voice != VoiceChrome.Closed
     }
 
     /**
@@ -281,11 +283,18 @@ object TerminalScroll {
     ) {
         var remembered = initial
         var lastMax: Int? = null
+        var lastOffset: Int? = null
         snapshotFlow { Sample(transitionInFlight(), offset(), max(), scrolling()) }
             .collect { sample ->
                 // The first sample has no previous maximum to have moved from.
-                val contentMoved = lastMax != null && sample.max != lastMax
+                val maxMoved = lastMax != null && sample.max != lastMax
+                // A landing and a new maximum can share one sample: opening a session scrolls to the end
+                // in the frame that lays the screen out. Shrinking content only ever pulls the offset
+                // back, so one that went forward to the end was put there.
+                val landed = lastOffset?.let { sample.offset > it } == true && isAtBottom(sample.offset, sample.max)
+                val contentMoved = maxMoved && !landed
                 lastMax = sample.max
+                lastOffset = sample.offset
                 remembered = rememberedAtBottom(
                     remembered, sample.settling, sample.offset, sample.max,
                     contentMoved = contentMoved, ownerScrolling = sample.scrolling,

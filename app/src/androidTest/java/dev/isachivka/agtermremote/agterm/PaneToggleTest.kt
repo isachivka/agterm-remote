@@ -59,7 +59,7 @@ class PaneToggleTest {
 
     /** The screen's full argument list, so a test can vary the one thing it is about. */
     @Composable
-    private fun Screen(splitPane: Boolean, shown: Pane = Pane.Left, onTogglePane: () -> Unit = {}, onVoice: (String?) -> Unit = {}) {
+    private fun Screen(splitPane: Boolean, shown: Pane = Pane.Left, onTogglePane: () -> Unit = {}, onVoicePanel: (Boolean) -> Unit = {}) {
         val one = session(splitPane)
         AgtermScreen(
             state = AgtermUiState.Sessions(listOf(one), watching = one, screen = "$ ls\nfile"),
@@ -70,19 +70,19 @@ class PaneToggleTest {
             onOpenTyping = {}, onCloseTyping = {}, onDraftChange = {}, onSendText = {}, onSendKey = {},
             onPickFile = {}, onPair = {}, onOpenSettings = {},
             paneShown = shown,
-            onVoice = onVoice,
+            onVoicePanel = onVoicePanel,
             onTogglePane = onTogglePane,
         )
     }
 
     @Test
-    fun voiceShortcutTargetsOpenSessionEvenFromRightPane() {
-        var requested: String? = null
+    fun voice_opens_from_the_right_pane_too() {
+        var requested: Boolean? = null
         compose.setContent {
-            AppTheme { Screen(true, Pane.Right, onVoice = { requested = it }) }
+            AppTheme { Screen(true, Pane.Right, onVoicePanel = { requested = it }) }
         }
         compose.onNodeWithContentDescription("Open voice for this session").assertIsDisplayed().performClick()
-        compose.runOnIdle { assertEquals(session(true).id, requested) }
+        compose.runOnIdle { assertEquals(true, requested) }
     }
 
     private fun screen(splitPane: Boolean, onTogglePane: () -> Unit = {}, shown: Pane = Pane.Left) {

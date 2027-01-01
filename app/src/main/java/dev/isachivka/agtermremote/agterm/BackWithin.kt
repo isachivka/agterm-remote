@@ -24,8 +24,10 @@ package dev.isachivka.agtermremote.agterm
  * 2. **The typing bar**, if open — and with the *same* cleanup the toggle does, keyboard and focus
  *    included. Back must never leave a keyboard hanging over a closed bar; that is the complaint the
  *    owner already made about dismissal leaving focus behind.
- * 3. **The session**, back to the list.
- * 4. **Only then** does back mean leave the app, and from the list it behaves exactly as it does
+ * 3. **The voice panel**, if open. A headset session is not the panel: it goes on with the screen off, so
+ *    back leaves the terminal and the headset stays on.
+ * 4. **The session**, back to the list.
+ * 5. **Only then** does back mean leave the app, and from the list it behaves exactly as it does
  *    today — this file changes nothing about that.
  *
  * ### Enabled only when there is something to do
@@ -41,6 +43,9 @@ object BackWithin {
         /** Put the input bar away, with the keyboard and the focus that came with it. */
         CloseTyping,
 
+        /** Put the voice panel away. */
+        CloseVoice,
+
         /** Leave the session, back to the list. */
         CloseSession,
 
@@ -55,8 +60,9 @@ object BackWithin {
      * while the bar is open would take away both in one press and leave the owner wondering which one
      * the gesture meant.
      */
-    fun action(typingOpen: Boolean, inSession: Boolean): Action = when {
+    fun action(typingOpen: Boolean, inSession: Boolean, voiceOpen: Boolean = false): Action = when {
         typingOpen -> Action.CloseTyping
+        voiceOpen -> Action.CloseVoice
         inSession -> Action.CloseSession
         else -> Action.LeaveScreen
     }

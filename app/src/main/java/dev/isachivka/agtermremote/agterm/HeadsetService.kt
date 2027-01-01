@@ -30,6 +30,8 @@ internal data class HeadsetState(
     val error: String? = null,
     val paused: Boolean = false,
     val missed: Boolean = false,
+    /** A recording is being made or sent, so the microphone cannot be changed. */
+    val busy: Boolean = false,
 )
 
 internal fun headsetAttributes(device: AudioDeviceInfo): AudioAttributes = AudioAttributes.Builder()
@@ -48,6 +50,13 @@ internal open class HeadsetService : Service() {
             if (current.value.active) context.startService(Intent(context, HeadsetService::class.java).setAction(action))
         }
 
+        /** Changes the microphone of the running session, from its next recording on. */
+        fun use(context: Context, mic: MicSource) {
+            if (current.value.active) context.startService(
+                Intent(context, HeadsetService::class.java).setAction(MICROPHONE).putExtra("mic", mic.name))
+        }
+
+        internal const val MICROPHONE = "microphone"
         private const val STOP = "stop"
         private val current = MutableStateFlow(HeadsetState())
         val state = current.asStateFlow()
@@ -151,7 +160,7 @@ internal open class HeadsetService : Service() {
                 report("Connecting headset…", true)
                 readyTone()
                 armed = true
-                report("Ready · press once to record")
+                report("Ready · press to record")
             } catch (e: CancellationException) {
                 if (isActive) finish("Headset audio unavailable")
             } catch (_: Exception) {
@@ -166,8 +175,7 @@ internal open class HeadsetService : Service() {
     }
 
     protected open fun openLink(): BridgeConnection? = connect(this)
-    protected open fun accepts(type: Int) =
-        type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLE_HEADSET
+    protected open fun accepts(type: Int) = isHeadset(type)
 
     // Android may withdraw SCO after a few quiet seconds. Only removal of the
     // selected device ends the session. Reacquire its audio route on demand.
@@ -231,6 +239,14 @@ internal open class HeadsetService : Service() {
             if (!::media.isInitialized) stopSelf()
             else if (intent.action == RESUME) resumeHeadset()
             else if (armed && held == null && !sending && missed != null) replay = true
+            return START_NOT_STICKY
+        }
+        if (intent.action == MICROPHONE) {
+            if (!::media.isInitialized) stopSelf()
+            else if (held == null && !sending) {
+                mic = MicSource.entries.firstOrNull { it.name == intent.getStringExtra("mic") } ?: mic
+                current.value = current.value.copy(mic = mic)
+            }
             return START_NOT_STICKY
         }
         if (::media.isInitialized) return START_NOT_STICKY
@@ -299,17 +315,7 @@ internal open class HeadsetService : Service() {
 
     private suspend fun headsetInput(): AudioDeviceInfo {
         if (voiceInput == null) acquireRoute()
-        return withTimeout(8000) {
-            var source: AudioDeviceInfo? = null
-            while (source == null) {
-                val sources = audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
-                    .filter { accepts(it.type) }
-                source = sources.singleOrNull { it.address.isNotEmpty() && it.address == output.address }
-                    ?: sources.singleOrNull()
-                if (source == null) delay(80)
-            }
-            source
-        }
+        return headsetMicrophone(audio, output, ::accepts)
     }
 
     private fun releaseRoute() {
@@ -385,6 +391,7 @@ internal open class HeadsetService : Service() {
             it.set(false)
             return
         }
+        current.value = current.value.copy(busy = true)
         val gate = AtomicBoolean(true)
         held = gate
         wake.acquire(10 * 60_000L)
@@ -466,6 +473,7 @@ internal open class HeadsetService : Service() {
                 held = null
                 releaseRoute()
                 sending = false
+                current.value = current.value.copy(busy = false)
             }
         }
     }
@@ -499,7 +507,7 @@ internal open class HeadsetService : Service() {
                             play(this@HeadsetService, clip.wave, mediaOutput()) {
                                 report("Speaking", true)
                             }
-                            report("Ready · press once to record")
+                            report("Ready · press to record")
                         } catch (_: TimeoutCancellationException) {
                             report("Headset audio unavailable")
                         } catch (e: CancellationException) {

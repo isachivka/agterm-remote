@@ -29,7 +29,7 @@ to close it.
 
 ## Voice
 
-Tap the microphone beside the keyboard in an open Android session to talk to its left pane. You can also open **Voice** above the session list and choose a session. The paired Mac runs the speech adapters. Its menu also offers an independent local microphone and session selector. See [voice setup and architecture](speech/README.md) for prerequisites.
+Tap the microphone beside the keyboard in an open Android session: a panel under the terminal talks to its left pane, with the microphone you pick on it. You can also open **Voice** above the session list and choose a session. The paired Mac runs the speech adapters. Its menu also offers an independent local microphone and session selector. See [voice setup and architecture](speech/README.md) for prerequisites.
 
 ## agterm is a prerequisite
 

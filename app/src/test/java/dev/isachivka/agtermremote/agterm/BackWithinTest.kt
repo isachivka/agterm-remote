@@ -50,4 +50,11 @@ class BackWithinTest {
         // Defensive: a bar open with no session should still be closable rather than ignored.
         assertTrue(BackWithin.handles(typingOpen = true, inSession = false))
     }
+
+    /** The panel is inside the session, and the typing bar stands in front of it. */
+    @Test
+    fun `back closes the voice panel before the session`() {
+        assertEquals(BackWithin.Action.CloseVoice, BackWithin.action(typingOpen = false, inSession = true, voiceOpen = true))
+        assertEquals(BackWithin.Action.CloseTyping, BackWithin.action(typingOpen = true, inSession = true, voiceOpen = true))
+    }
 }

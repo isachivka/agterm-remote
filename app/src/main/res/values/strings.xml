@@ -449,6 +449,9 @@
     <string name="agterm_failure_malformed">Your laptop answered with something this app did not understand.</string>
     <string name="agterm_failure_refused">Your laptop answered, but could not list your sessions.</string>
     <string name="session_voice">Open voice for this session</string>
+    <string name="session_voice_on">Voice for this session</string>
+    <string name="voice_close">Close voice</string>
+    <string name="voice_microphone">Microphone: %1$s</string>
 
     <!-- A question `agtermctl ask` put to the pane this phone is holding. The buttons are the question's own. -->
     <string name="question_sent">Answer sent to your Mac</string>

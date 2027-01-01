@@ -133,11 +133,13 @@ fun AgtermHost(
     }
 
     val voice = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    // Which session has its voice panel open. By id, so the next session never opens with a live microphone button.
     val voiceSession = androidx.compose.runtime.saveable.rememberSaveable {
         androidx.compose.runtime.mutableStateOf<String?>(null)
     }
+    val headset by HeadsetService.state.collectAsStateWithLifecycle()
     if (voice.value) {
-        VoiceScreen(open = { connect(context) }, back = { voice.value = false }, initialSession = voiceSession.value)
+        VoiceScreen(open = { connect(context) }, back = { voice.value = false })
         return
     }
 
@@ -178,14 +180,23 @@ fun AgtermHost(
 
     AgtermScreen(
         onOpenReview = { session, pane -> visits.open(session.id, pane) },
-        onVoice = { session ->
-            voiceSession.value = session
-            voice.value = true
+        onVoice = { voice.value = true },
+        voice = when {
+            headset.active -> VoiceChrome.Headset
+            watched != null && voiceSession.value == watched -> VoiceChrome.Talk
+            else -> VoiceChrome.Closed
+        },
+        onVoicePanel = { open -> voiceSession.value = if (open) watched else null },
+        voicePanel = { session ->
+            VoicePanel(session, open = { connect(context) }, onClose = { voiceSession.value = null })
         },
         state = state,
         onRefresh = { sessions.refresh() },
         onOpen = { sessions.watch(it) },
-        onCloseSession = { sessions.stopWatching() },
+        onCloseSession = {
+            voiceSession.value = null
+            sessions.stopWatching()
+        },
         onFitToPhone = { boxWidthDp, charMilliDp, recalibrate ->
             sessions.fitToPhone(boxWidthDp, charMilliDp, recalibrate)
         },

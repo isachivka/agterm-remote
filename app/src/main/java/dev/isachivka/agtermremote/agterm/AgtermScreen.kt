@@ -192,7 +192,13 @@ fun AgtermScreen(
     limits: LimitsState = LimitsState(),
     /** The card's refresh button: asks the bridge past its cache. */
     onRefreshLimits: () -> Unit = {},
-    onVoice: (String?) -> Unit = {},
+    /** The full voice screen, from the list. */
+    onVoice: () -> Unit = {},
+    /** What voice shows under the open terminal. The typing bar takes its place while it is up. */
+    voice: VoiceChrome = VoiceChrome.Closed,
+    /** Opens or closes the voice panel of the session on the screen. */
+    onVoicePanel: (Boolean) -> Unit = {},
+    voicePanel: @Composable (BridgeSession) -> Unit = {},
     /** Takes the pane from the Mac to show its review here. Offered only where there is one. */
     onOpenReview: (BridgeSession, Pane) -> Unit = { _, _ -> },
 ) {
@@ -238,8 +244,9 @@ fun AgtermScreen(
     // gesture left the app from inside a session. Two functions that agree today disagree by next
     // week - see BackWithin, where the order lives as a pure function.
     val typingIsOpen = typing !is TypingState.Closed
+    val voiceShown = if (watching == null || typingIsOpen) VoiceChrome.Closed else voice
     val goBack: () -> Unit = {
-        when (BackWithin.action(typingOpen = typingIsOpen, inSession = watching != null)) {
+        when (BackWithin.action(typingIsOpen, watching != null, voiceOpen = voiceShown == VoiceChrome.Talk)) {
             // The same cleanup the toggle performs. Back must not leave a keyboard hanging over a
             // bar that is no longer there.
             BackWithin.Action.CloseTyping -> {
@@ -247,6 +254,7 @@ fun AgtermScreen(
                 focus.clearFocus(force = true)
                 onCloseTyping()
             }
+            BackWithin.Action.CloseVoice -> onVoicePanel(false)
             BackWithin.Action.CloseSession -> onCloseSession()
             // Unreachable, and deliberately not wired to anything. The handler below is enabled only
             // while `handles` is true, and the arrow that also calls this is drawn only then - so
@@ -302,7 +310,7 @@ fun AgtermScreen(
                 }
             } else {
                 if (state is AgtermUiState.Sessions) {
-                    androidx.compose.material3.TextButton(onClick = { onVoice(null) }) { Text("Voice") }
+                    androidx.compose.material3.TextButton(onClick = onVoice) { Text("Voice") }
                 }
                 IconButton(
                     onClick = onOpenSettings,
@@ -416,16 +424,13 @@ fun AgtermScreen(
                 // changes how wide it is. The one that decides what you are looking at comes first.
                 PaneToggle(shown = paneShown, onTogglePane = onTogglePane)
                 FitWidthToggle(boxWidthDp, characterWidthMilliDp, fit, { fitDisabledReason = it }, onFitToPhone, onRestoreWindow)
-                IconButton(onClick = {
-                    keyboard?.hide()
-                    focus.clearFocus(force = true)
-                    onVoice(watching.id)
-                }) {
-                    Icon(
-                        painter = painterResource(AppIcons.Microphone),
-                        contentDescription = stringResource(R.string.session_voice),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
+                VoiceToggle(voiceShown) { open ->
+                    if (open) {
+                        keyboard?.hide()
+                        focus.clearFocus(force = true)
+                        if (typingIsOpen) onCloseTyping()
+                    }
+                    onVoicePanel(open)
                 }
                 // **Typing is somewhere they go deliberately.** They are sending real commands to a
                 // real machine, so the bar stays shut until this is pressed. An input that is always
@@ -440,6 +445,8 @@ fun AgtermScreen(
                     checked = typingOpen,
                     onCheckedChange = {
                         if (it) {
+                            // One thing at a time under the terminal. A headset session goes on unseen.
+                            onVoicePanel(false)
                             onOpenTyping()
                         } else {
                             // **Putting the bar away takes the keyboard with it.** Otherwise the
@@ -625,6 +632,7 @@ fun AgtermScreen(
                     val bottomChrome = TerminalScroll.BottomChrome(
                         keyboard = ime.getBottom(density) > 0,
                         bar = chromeOpen.value,
+                        voice = voiceShown,
                     )
 
                     // **Is the viewport MOVING, not is there chrome on screen** - and DERIVED here in
@@ -830,6 +838,7 @@ fun AgtermScreen(
                         onRunMacro = onRunMacro,
                         onPickFile = onPickFile,
                     )
+                    if (voiceShown != VoiceChrome.Closed) voicePanel(watching)
                 } else {
                     // **The notes surface, on this screen too.** It was drawn only over the terminal,
                     // so a create or rename that failed had nowhere to be said - and a failed create
@@ -889,6 +898,33 @@ fun AgtermScreen(
                         }
                     }
                 }
+        }
+    }
+}
+
+/**
+ * Voice for the open session: a filled pill while its panel is up, like the fit control beside it.
+ *
+ * Off is the only way out of the panel, so it is dead while a headset session runs: that one ends with
+ * its own button, and hiding it would leave a live microphone with nothing on screen to say so.
+ */
+@Composable
+private fun VoiceToggle(shown: VoiceChrome, onOpen: (Boolean) -> Unit) {
+    val on = shown != VoiceChrome.Closed
+    Surface(
+        checked = on,
+        onCheckedChange = onOpen,
+        enabled = shown != VoiceChrome.Headset,
+        shape = PillShape,
+        color = if (on) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        contentColor = if (on) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(horizontal = if (on) 4.dp else 0.dp).size(48.dp, 40.dp).testTag(TAG_VOICE_TOGGLE),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                painter = painterResource(AppIcons.Microphone),
+                contentDescription = stringResource(if (on) R.string.session_voice_on else R.string.session_voice),
+            )
         }
     }
 }
@@ -1819,6 +1855,7 @@ private val RowShape = RoundedCornerShape(16.dp)
 private val BadgeShape = RoundedCornerShape(9.dp)
 
 internal const val TAG_BACK = "agterm_back"
+internal const val TAG_VOICE_TOGGLE = "agterm_voice"
 
 /** The way into Settings, in the slot the back arrow occupies inside a session. */
 const val TAG_OPEN_SETTINGS = "agterm_open_settings"
