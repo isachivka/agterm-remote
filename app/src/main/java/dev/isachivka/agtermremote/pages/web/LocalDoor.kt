@@ -70,7 +70,8 @@ class LocalDoor(
 
     override fun close() {
         server.close()
-        open.toList().forEach(::drop)
+        // not toList(): it fails when the last connection goes by itself meanwhile
+        for (what in open) drop(what)
     }
 
     private fun keep(what: Closeable): Boolean {

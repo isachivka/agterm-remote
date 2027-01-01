@@ -156,6 +156,22 @@ class LocalDoorTest {
         assertEquals("nothing answers there", door.trouble?.message)
     }
 
+    /** The WebView lets go of its connections as the page closes, so the last one may go at the very moment of [LocalDoor.close]. */
+    @Test
+    fun `closing while the last connection leaves is no trouble`() {
+        repeat(300) { turn ->
+            val door = LocalDoor("http://localhost:7420/") { dial() }
+            val caller = Socket(loopback, door.port)
+            // the door has taken it in once it answers
+            caller.getOutputStream().write("x\r\n\r\n".toByteArray())
+            caller.getInputStream().read()
+            val leaving = thread { caller.close() }
+            repeat(turn % 200) { Thread.onSpinWait() }
+            door.close()
+            leaving.join()
+        }
+    }
+
     @Test
     fun `closing ends what is open and takes the port away`() = asked {
         say(get("/before")); ok()
