@@ -111,6 +111,10 @@ func TestAViewOfAFittedPaneUsesTheFitsOwnLead(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer hold.Close()
+	// Open returns before the daemon has accepted it, and the count below would miss it.
+	for until := time.Now().Add(5 * time.Second); d.Connections() == 0 && time.Now().Before(until); {
+		time.Sleep(time.Millisecond)
+	}
 	h.height.held = &heightHold{hold: hold, daemon: filepath.Base(d.Path)}
 	lead, err := h.leadPane(context.Background(), pagesSession, "left")
 	if err != nil {
