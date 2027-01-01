@@ -57,10 +57,18 @@ public protocol ProcessLauncher: Sendable {
     /// output overrides it, and that is the whole reason `.failed` can say *address already in use*
     /// instead of *the bridge is not running*.
     func lastOutput(of pid: Int32) -> String?
+
+    /// Whether the child has printed [BridgeProcess.readyMarker] at any point in its life. Separate
+    /// from `lastOutput`, which a launcher may trim: a busy start can push the ready line out of it.
+    func hasAnnouncedReady(_ pid: Int32) -> Bool
 }
 
 public extension ProcessLauncher {
     func lastOutput(of _: Int32) -> String? { nil }
+
+    func hasAnnouncedReady(_ pid: Int32) -> Bool {
+        lastOutput(of: pid)?.contains(BridgeProcess.readyMarker) == true
+    }
 }
 
 /// The bridge, held as a child of this app.
@@ -540,7 +548,7 @@ public final class BridgeProcess: @unchecked Sendable {
             guard run == runID, !stopping else { return }
             guard case .starting = _state, let alive = pid else { return }
             // Bound and answering, in the bridge's own words. See `readyMarker`.
-            if launcher.lastOutput(of: alive)?.contains(Self.readyMarker) == true {
+            if launcher.hasAnnouncedReady(alive) {
                 return set(.running(pid: alive))
             }
             guard attempt >= Self.readyAttempts else {
@@ -737,6 +745,8 @@ public final class ChildProcessLauncher: ProcessLauncher, @unchecked Sendable {
     private var exitedBeforeRegistration: Set<Int32> = []
     private var said: [Int32: String] = [:]
     private var outputOrder: [Int32] = []
+    /// The children that printed the ready line. Forgotten together with their output.
+    private var announcedReady: Set<Int32> = []
 
     /// - Parameters:
     ///   - gracePeriod: how long `terminate` waits after `SIGTERM` before escalating. Injected so a
@@ -846,6 +856,10 @@ public final class ChildProcessLauncher: ProcessLauncher, @unchecked Sendable {
         lock.withLock { said[pid] }
     }
 
+    public func hasAnnouncedReady(_ pid: Int32) -> Bool {
+        lock.withLock { announcedReady.contains(pid) }
+    }
+
     /// Called between `run()` returning and the child being recorded. **Nil in production**, and
     /// internal so it cannot be set from outside this package. See the note at the call site.
     var betweenRunAndRegistration: (@Sendable () -> Void)?
@@ -864,10 +878,19 @@ public final class ChildProcessLauncher: ProcessLauncher, @unchecked Sendable {
             // front of a diagnostic is a better trade than a ceiling nobody can predict.
             var bytes = Array(said[pid]?.utf8 ?? "".utf8)
             bytes.append(contentsOf: text.utf8)
+            // Looked for before the trim, and over the kept tail too, so a line split between two
+            // reads is still found.
+            if !announcedReady.contains(pid),
+                String(decoding: bytes, as: UTF8.self).contains(BridgeProcess.readyMarker)
+            {
+                announcedReady.insert(pid)
+            }
             if bytes.count > keepBytes { bytes = Array(bytes.suffix(keepBytes)) }
             said[pid] = String(decoding: bytes, as: UTF8.self)
             while outputOrder.count > Self.keepOutputsFor {
-                said.removeValue(forKey: outputOrder.removeFirst())
+                let forgotten = outputOrder.removeFirst()
+                said.removeValue(forKey: forgotten)
+                announcedReady.remove(forgotten)
             }
         }
     }
