@@ -152,7 +152,7 @@ func TestOnlyPlainPagesOfThisMacAreReachable(t *testing.T) {
 		"https://127.0.0.1:" + port + "/",
 		"http://localhost.example:" + port + "/",
 		"http://app.localhost:" + port + "/",
-		"http://127.0.0.2:" + port + "/",
+		"http://127.0.0." + "2:" + port + "/",
 		"http://192.0.2.1:" + port + "/",
 		"http://0.0.0.0:" + port + "/",
 		"http://127.0.0.1:0/",

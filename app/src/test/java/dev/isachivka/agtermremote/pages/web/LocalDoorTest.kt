@@ -120,6 +120,14 @@ class LocalDoorTest {
         assertEquals("one connection of the page is one to the Mac", 1, dialled.get())
     }
 
+    /** In UTF-8 they end in bytes that a line reader and a trimmer of Latin-1 take for a line's end and a space. */
+    @Test
+    fun `the page's own cookies may be in any letters`() = asked {
+        val letters = "\u0445\u0420"
+        say(get(cookies = "a=$letters; $cookie")); ok()
+        assertTrue(reached[0], "Cookie: a=${String(letters.toByteArray(), Charsets.ISO_8859_1)}\r\n" in reached[0])
+    }
+
     @Test
     fun `events arrive as the Mac sends them`() = asked {
         say(get("/events"))

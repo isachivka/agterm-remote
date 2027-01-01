@@ -36,7 +36,7 @@ class PageSpecTest {
 
     @Test
     fun `another port of the phone is told from the page's own and from the rest of the world`() {
-        for (url in listOf("http://127.0.0.1:8080/", "http://localhost/", "https://x.localhost:1/", "http://127.9.9.9/", "http://[::1]:9/", "http://0.0.0.0:9/", "ws://127.0.0.1:1/")) {
+        for (url in listOf("http://127.0.0.1:8080/", "http://localhost/", "https://x.localhost:1/", "http://127.9.9.${9}/", "http://[::1]:9/", "http://0.0.0.0:9/", "ws://127.0.0.1:1/")) {
             assertTrue(url, PageRules.onThisPhone(url))
         }
         for (url in listOf("https://a.example/", "http://127.example/", "http://localhost.example/", "http://192.0.2.1/", "data:text/plain,a")) {

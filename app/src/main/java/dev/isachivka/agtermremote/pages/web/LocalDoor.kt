@@ -158,8 +158,8 @@ class LocalDoor(
         val lines = head(input)?.split("\r\n") ?: return null
         // anything the Mac's server could read otherwise than this does would let a second request by unasked
         if (lines.any { l -> l.any { it == '\n' || it == '\r' || it == '\u0000' } } || !START.matches(lines[0])) throw bad()
-        val fields = lines.drop(1).map { FIELD.matchEntire(it)?.destructured ?: throw bad() }.map { (key, text) -> key.lowercase() to text.trim() }
-        val cookies = fields.filter { it.first == "cookie" }.flatMap { it.second.split(';') }.map { it.trim() }.filter { it.isNotEmpty() }
+        val fields = lines.drop(1).map { FIELD.matchEntire(it)?.destructured ?: throw bad() }.map { (key, text) -> key.lowercase() to text.trim(' ', '\t') }
+        val cookies = fields.filter { it.first == "cookie" }.flatMap { it.second.split(';') }.map { it.trim(' ') }.filter { it.isNotEmpty() }
         if (cookies.none(::opens)) throw Refusal("403 Forbidden", "this page is open in agterm remote only")
         if (fields.any { it.first == "transfer-encoding" }) throw Refusal("411 Length Required", "a body needs its length")
         if (fields.any { it.first == "upgrade" }) throw Refusal("501 Not Implemented", "WebSocket is not carried")
@@ -192,7 +192,7 @@ class LocalDoor(
         const val QUIET_MS = 30_000
         const val LINGER_MS = 1_000
         val START = Regex("[A-Z]+ /\\S* HTTP/1\\.[01]")
-        val FIELD = Regex("([!#$%&'*+.^_`|~0-9A-Za-z-]+):(.*)")
+        val FIELD = Regex("([!#$%&'*+.^_`|~0-9A-Za-z-]+):(.*)", RegexOption.DOT_MATCHES_ALL)
         val LENGTH = Regex("\\d{1,18}")
 
         fun bad() = Refusal("400 Bad Request", "the request cannot be read")
