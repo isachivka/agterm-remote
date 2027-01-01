@@ -61,6 +61,7 @@ const (
 	tagOutput byte = 1
 	tagResize byte = 2
 	tagDetach byte = 3
+	tagInfo   byte = 6
 	tagInit   byte = 7
 	// agterm's own additions to zmx, in the daemons it does not call outdated: a managed client
 	// is told its role, and leads only by asking to.
@@ -73,15 +74,16 @@ const ClaimInput = "\x1b[200~\x1b[201~"
 
 // Protocol is the wire format a daemon reads. Which one a daemon speaks is fixed when it starts and
 // does not change: agterm 0.45.0 ships zmx 1.0.1, and every daemon started before agterm was updated
-// keeps running the old zmx until its pane is closed. agterm reports those as `outdated`.
+// keeps running the old zmx until its pane is closed. agterm reports those as `outdated`, but not
+// only those: the word means "started before the last change of the bundled zmx build", and since
+// agterm 0.51 it covers 1.0.1 daemons too. So an outdated daemon is asked: see [Detect].
 //
 // **The two are not compatible, and neither says so.** zmx 1.0.1 froze its IPC header as an extern
 // struct - tag (u8), protocol_version (u8, = 1), two reserved bytes, then the length (u32) - and a
 // 1.0.1 daemon that reads any other version byte clears its whole receive buffer without a word. A
 // hold that framed for the old daemon was therefore dropped in full by every new one: input from the
 // phone vanished while the bridge reported it typed. In the other direction a new header read by an
-// old daemon is a length in the tens of megabytes. So the format is always chosen from what agterm
-// reports for the daemon, never guessed.
+// old daemon is a wrong length. So the format is always known before anything is sent, never guessed.
 type Protocol uint8
 
 const (
@@ -104,6 +106,51 @@ func (s Size) valid() error {
 		return fmt.Errorf("a terminal cannot be %d rows by %d columns", s.Rows, s.Cols)
 	}
 	return nil
+}
+
+// detectTimeout is how long Detect waits for each answer. A live daemon answers in milliseconds.
+const detectTimeout = time.Second
+
+// Detect asks the daemon which wire format it reads, by sending Info - the question `zmx list` asks
+// every daemon - in one format and then, on a connection of its own, in the other. A daemon leaves
+// the format it does not read unanswered. Nothing reaches the pty and no lead changes hands.
+func Detect(ctx context.Context, socketPath string) (Protocol, error) {
+	var err error
+	for _, proto := range []Protocol{ProtocolV1, ProtocolLegacy} {
+		if err = askInfo(ctx, socketPath, proto); err == nil {
+			return proto, nil
+		}
+	}
+	return 0, err
+}
+
+func askInfo(ctx context.Context, socketPath string, proto Protocol) error {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", socketPath)
+	if err != nil {
+		return daemonErr(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(detectTimeout))
+	if _, err := conn.Write(frame(proto, tagInfo, nil)); err != nil {
+		return daemonErr(err)
+	}
+	// The daemon broadcasts output to every client, so the answer may not be the first frame.
+	header := make([]byte, headerLen)
+	for {
+		if _, err := io.ReadFull(conn, header); err != nil {
+			return daemonErr(err)
+		}
+		if proto == ProtocolV1 && (header[1] != v1Version || header[2] != 0 || header[3] != 0) {
+			return errors.New("zmx daemon: answered in another format")
+		}
+		if header[0] == tagInfo {
+			return nil
+		}
+		if _, err := io.CopyN(io.Discard, conn, int64(payloadLen(proto, header))); err != nil {
+			return daemonErr(err)
+		}
+	}
 }
 
 // writeTimeout bounds one write to the daemon. The daemon reads its socket in its poll loop, so a
