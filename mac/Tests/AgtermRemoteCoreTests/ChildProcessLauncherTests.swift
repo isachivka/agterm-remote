@@ -182,6 +182,35 @@ struct ChildProcessLauncherTests {
         #expect(!kept.isEmpty)
     }
 
+    /// **Ready is a fact, not a line that has to survive in the tail.** A bridge that announced its
+    /// listener and then logged more than the ceiling was read as never ready, and stopped.
+    @Test func aChildThatTalksPastTheCeilingAfterItsReadyLineIsStillReady() throws {
+        let launcher = ChildProcessLauncher(keepBytes: 64)
+        let waiter = Waiter()
+
+        let pid = try launcher.launch(
+            URL(fileURLWithPath: "/bin/echo"),
+            [BridgeProcess.readyMarker + " [::]:8445\n" + String(repeating: "x", count: 400)],
+            onExit: waiter.onExit)
+        #expect(waiter.wait())
+        Thread.sleep(forTimeInterval: 0.2)
+
+        #expect(launcher.lastOutput(of: pid)?.contains(BridgeProcess.readyMarker) == false)
+        #expect(launcher.hasAnnouncedReady(pid))
+    }
+
+    @Test func aChildThatNeverSaidItIsReadyIsNot() throws {
+        let launcher = ChildProcessLauncher()
+        let waiter = Waiter()
+
+        let pid = try launcher.launch(
+            URL(fileURLWithPath: "/bin/echo"), ["bind: address already in use"], onExit: waiter.onExit)
+        #expect(waiter.wait())
+        Thread.sleep(forTimeInterval: 0.2)
+
+        #expect(!launcher.hasAnnouncedReady(pid))
+    }
+
     /// The same unit mistake lived a second time in the sentence the owner reads.
     @Test func theSentencesOwnLimitIsAlsoCountedInBytes() {
         let trimmed = BridgeProcess.lastBytes(String(repeating: "é", count: 200), 64)
