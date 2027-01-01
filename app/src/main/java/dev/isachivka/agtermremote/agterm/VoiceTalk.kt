@@ -65,17 +65,23 @@ internal class VoiceTalk(private val scope: CoroutineScope, ack: MutableState<St
                 note = if (targets.isEmpty()) "No reachable left panes" else "Ready"
                 ready = true
                 var ticks = 0
-                while (currentCoroutineContext().isActive) {
-                    outgoing?.let { send(link, it) }
-                    if (wanted != null && ++ticks % 5 == 0 && targets.none { it.id == wanted }) {
-                        targets = withContext(Dispatchers.IO) { link.voiceTargets() }
-                        if (targets.any { it.id == wanted }) note = "Ready"
+                try {
+                    while (currentCoroutineContext().isActive) {
+                        outgoing?.let { send(link, it) }
+                        if (wanted != null && ++ticks % 5 == 0 && targets.none { it.id == wanted }) {
+                            targets = withContext(Dispatchers.IO) { link.voiceTargets() }
+                            if (targets.any { it.id == wanted }) note = "Ready"
+                        }
+                        if (!recording && !paused) {
+                            val clip = withContext(Dispatchers.IO) { link.pollVoice(ack) }
+                            if (clip != null && !recording && !paused && outgoing == null) speak(clip)
+                        }
+                        delay(600)
                     }
-                    if (!recording && !paused) {
-                        val clip = withContext(Dispatchers.IO) { link.pollVoice(ack) }
-                        if (clip != null && !recording && !paused && outgoing == null) speak(clip)
-                    }
-                    delay(600)
+                } catch (e: CancellationException) {
+                    // The button was released, so the turn is the Mac's, even if the panel closed right after.
+                    outgoing?.let { turn -> withContext(NonCancellable) { runCatching { send(link, turn) } } }
+                    throw e
                 }
             }
         } catch (e: CancellationException) {
@@ -100,6 +106,8 @@ internal class VoiceTalk(private val scope: CoroutineScope, ack: MutableState<St
             note = "Sent · waiting for reply"
         } catch (e: BridgeRefused) {
             note = e.reason
+            // A restarted agent keeps its session and changes its address. The next turn needs the new one.
+            targets = withContext(Dispatchers.IO) { link.voiceTargets() }
         } finally {
             outgoing = null
         }
@@ -130,6 +138,8 @@ internal class VoiceTalk(private val scope: CoroutineScope, ack: MutableState<St
 
     /** One press of the talk button: records until the finger lifts, then hands the turn to [run]. */
     suspend fun PressGestureScope.hold(target: VoiceTarget, context: Context, mic: MicSource) {
+        // A headset may still be letting go of the previous press.
+        if (recording) return
         val held = AtomicBoolean(true)
         var problem = "Hold longer or check microphone"
         // The phone's own microphone opens at once; saying "starting" would only flicker.
@@ -143,6 +153,9 @@ internal class VoiceTalk(private val scope: CoroutineScope, ack: MutableState<St
                 byteArrayOf()
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: MicLostException) {
+                problem = "Microphone interrupted · recording discarded"
+                byteArrayOf()
             } catch (_: NoHeadsetException) {
                 problem = "Connect one Bluetooth headset with call audio enabled"
                 byteArrayOf()
@@ -166,6 +179,7 @@ internal class VoiceTalk(private val scope: CoroutineScope, ack: MutableState<St
 }
 
 private class NoHeadsetException : Exception()
+private class MicLostException : Exception()
 
 /** Records through the chosen microphone while [held] is true, and gives the headset back afterwards. */
 private suspend fun record(
@@ -174,22 +188,37 @@ private suspend fun record(
     held: AtomicBoolean,
     started: () -> Unit,
 ): ByteArray {
-    if (mic == MicSource.PHONE) return capture(held, started = started)
     val audio = context.getSystemService(AudioManager::class.java)!!
+    // Set on the recording thread, read on the main one.
+    val live = AtomicBoolean()
+    var lost = false
+    suspend fun take(input: AudioDeviceInfo?, voice: VoiceInput? = null): ByteArray {
+        val data = capture(held, input, voice) {
+            live.set(true)
+            started()
+        }
+        // It ends by itself when the microphone goes away or the longest recording is reached.
+        if (lost || (held.get() && data.size < MAX_RECORDING_BYTES)) throw MicLostException()
+        return data
+    }
+    if (mic == MicSource.PHONE) return take(
+        audio.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC })
     val headsets = audio.availableCommunicationDevices.filter { isHeadset(it.type) }
     val output = headsets.firstOrNull { it.id == audio.communicationDevice?.id }
         ?: headsets.singleOrNull() ?: throw NoHeadsetException()
     val voice = if (mic == MicSource.AIRPODS) BluetoothVoiceInput(context) else null
     try {
-        if (voice != null) voice.start(output) {}
-        else {
+        if (voice != null) voice.start(output) {
+            // The link drops and returns while it starts; only a live recording can be cut short.
+            if (live.get() && held.getAndSet(false)) lost = true
+        } else {
             check(audio.setCommunicationDevice(output))
             withTimeout(8000) {
                 while (held.get() && audio.communicationDevice?.id != output.id) delay(80)
             }
         }
         if (!held.get()) return byteArrayOf()
-        return capture(held, headsetMicrophone(audio, output), voice, started)
+        return take(headsetMicrophone(audio, output), voice)
     } finally {
         voice?.close()
         if (voice == null) audio.clearCommunicationDevice()

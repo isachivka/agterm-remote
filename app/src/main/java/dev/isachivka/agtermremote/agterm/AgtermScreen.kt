@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -624,6 +625,7 @@ fun AgtermScreen(
                     // and a lambda closing over it would capture the value at launch - the frozen-Int
                     // defect from the keyboard fix, arriving one file later.
                     val chromeOpen = rememberUpdatedState(typing !is TypingState.Closed)
+                    var voiceHeight by remember { mutableIntStateOf(0) }
                     // **Two facts, kept apart.** As one OR'd boolean this was a LaunchedEffect key that
                     // could not change when the SECOND event arrived: the bar set it true, and the
                     // keyboard opening left it true, so the effect never ran for the keyboard and
@@ -633,6 +635,7 @@ fun AgtermScreen(
                         keyboard = ime.getBottom(density) > 0,
                         bar = chromeOpen.value,
                         voice = voiceShown,
+                        voiceHeight = if (voiceShown == VoiceChrome.Closed) 0 else voiceHeight,
                     )
 
                     // **Is the viewport MOVING, not is there chrome on screen** - and DERIVED here in
@@ -838,7 +841,9 @@ fun AgtermScreen(
                         onRunMacro = onRunMacro,
                         onPickFile = onPickFile,
                     )
-                    if (voiceShown != VoiceChrome.Closed) voicePanel(watching)
+                    if (voiceShown != VoiceChrome.Closed) {
+                        Box(Modifier.onSizeChanged { voiceHeight = it.height }) { voicePanel(watching) }
+                    }
                 } else {
                     // **The notes surface, on this screen too.** It was drawn only over the terminal,
                     // so a create or rename that failed had nowhere to be said - and a failed create

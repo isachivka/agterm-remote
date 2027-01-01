@@ -204,6 +204,8 @@ object TerminalScroll {
         val bar: Boolean,
         /** The voice panel, by kind: the headset one is taller, and swapping them moves the viewport. */
         val voice: VoiceChrome = VoiceChrome.Closed,
+        /** Its height: a notice or a button that appears in the panel takes lines away too. */
+        val voiceHeight: Int = 0,
     ) {
         val anyPresent: Boolean get() = keyboard || bar || voice != VoiceChrome.Closed
     }

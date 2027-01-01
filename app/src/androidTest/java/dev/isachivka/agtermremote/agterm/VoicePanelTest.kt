@@ -123,6 +123,19 @@ class VoicePanelTest {
         assertEquals(0, sent("voice-send").size)
     }
 
+    @Test fun a_released_turn_is_sent_even_if_the_panel_closes_at_once() {
+        show("checkout")
+        openPanel()
+        awaitText("Ready")
+        compose.onNodeWithTag(TAG_VOICE_TALK).performTouchInput { down(center) }
+        awaitText("Recording · release to send")
+        Thread.sleep(1200)
+        compose.onNodeWithTag(TAG_VOICE_TALK).performTouchInput { up() }
+        awaitText("Hold to talk")
+        compose.runOnIdle { panel = false }
+        compose.waitUntil(10_000) { sent("voice-send").size == 1 }
+    }
+
     @Test fun back_puts_the_panel_away_before_it_leaves_the_session() {
         show("checkout")
         openPanel()
