@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/isachivka/agterm-remote/compare/v0.18.1...v0.19.0) (2027-01-01)
+
+
+### Features
+
+* **app:** talk to a session from a panel under its terminal ([#161](https://github.com/isachivka/agterm-remote/issues/161)) ([06b0c8e](https://github.com/isachivka/agterm-remote/commit/06b0c8e4dca0a145c326cc4a0c589ab15e080d72))
+
 ## [0.18.1](https://github.com/isachivka/agterm-remote/compare/v0.18.0...v0.18.1) (2027-01-01)
 
 
