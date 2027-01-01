@@ -83,6 +83,12 @@ object PageRules {
         return if (scheme == "https") named else "http://$named"
     }
 
+    /** Schemes that are no other app's address: what runs in the page, reads this phone's files, or names an app's insides. */
+    private val OWN = setOf("http", "https", "javascript", "data", "blob", "about", "filesystem", "file", "content", "intent", "android-app")
+
+    /** Whether a link of this [scheme] is for another app, as `tg:` and `mailto:` are. */
+    fun opensApp(scheme: String?): Boolean = scheme != null && scheme.lowercase() !in OWN
+
     fun staysHome(url: String, first: String): Boolean {
         val to = parts(url) ?: return false
         val home = parts(first) ?: return false

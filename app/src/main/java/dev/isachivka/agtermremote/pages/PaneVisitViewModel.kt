@@ -39,6 +39,7 @@ class PaneVisitViewModel(private val app: Context, private val connect: () -> Br
     private var asked: Pair<String, Pane>? = null
     private var last: Job? = null
     private var absence: Job? = null
+    private var errand = false
 
     fun open(sessionId: String, pane: Pane) {
         close()
@@ -66,25 +67,30 @@ class PaneVisitViewModel(private val app: Context, private val connect: () -> Br
 
     fun read() { notices = emptyList() }
 
+    /** The page itself sent the owner to another app, to confirm a sign-in for example, and waits for them here. */
+    fun sentAway() { errand = true }
+
     /**
      * The app went out of sight. A glance at another app keeps the page; a longer absence gives it back,
-     * because the owner may be at the Mac by then.
+     * because the owner may be at the Mac by then. An errand of the page's own may take longer.
      */
     fun hidden() {
         absence?.cancel()
         absence = viewModelScope.launch {
-            delay(ABSENCE_MS)
+            delay(if (errand) ERRAND_MS else ABSENCE_MS)
             visit?.leave()
         }
     }
 
     fun visible() {
         absence?.cancel()
+        errand = false
     }
 
     override fun onCleared() = close()
 
     private companion object {
         const val ABSENCE_MS = 15_000L
+        const val ERRAND_MS = 120_000L
     }
 }

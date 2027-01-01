@@ -35,9 +35,9 @@ import dev.isachivka.agtermremote.pages.review.OutsideLink
 import dev.isachivka.agtermremote.pages.review.PageColors
 import dev.isachivka.agtermremote.ui.AppIcons
 
-/** A [LivePage] on the screen, with its history buttons when agterm was asked for them. */
+/** A [LivePage] on the screen, with its history buttons when agterm was asked for them. [onApp]: the page sent the owner to another app. */
 @Composable
-fun PageWeb(page: LivePage, colors: PageColors, modifier: Modifier = Modifier) {
+fun PageWeb(page: LivePage, colors: PageColors, modifier: Modifier = Modifier, onApp: () -> Unit = {}) {
     val context = LocalContext.current
     LaunchedEffect(page, colors) { page.wear(colors) }
     DisposableEffect(page) { onDispose { page.detach() } }
@@ -65,7 +65,7 @@ fun PageWeb(page: LivePage, colors: PageColors, modifier: Modifier = Modifier) {
             IconButton(page::reload) { Icon(painterResource(AppIcons.Refresh), stringResource(R.string.page_reload)) }
         }
     }
-    page.outside?.let { OutsideLink(it) { page.outside = null } }
+    page.outside?.let { OutsideLink(it, onApp) { page.outside = null } }
 }
 
 const val TAG_PAGE_WEB = "page-web"

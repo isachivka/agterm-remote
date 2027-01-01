@@ -41,6 +41,13 @@ class PageSpecTest {
     }
 
     @Test
+    fun `only a link for another app is offered to one`() {
+        listOf("tg", "mailto", "tel", "MarkET").forEach { assertTrue(it, PageRules.opensApp(it)) }
+        listOf("http", "HTTPS", "javascript", "data", "blob", "about", "filesystem", "file", "Content", "intent", "android-app", null)
+            .forEach { assertFalse("$it", PageRules.opensApp(it)) }
+    }
+
+    @Test
     fun `the site is named without a login, and http keeps its scheme`() {
         assertEquals("evil.example", PageRules.site("https://bank.example@evil.example/login"))
         assertEquals("http://a.b:8080", PageRules.site("http://a.b:8080/x"))
