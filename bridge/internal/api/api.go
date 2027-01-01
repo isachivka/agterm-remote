@@ -407,6 +407,9 @@ type Handler struct {
 	// openHold connects to a daemon and claims the pty. A field so a test can stand in a daemon that
 	// drops the connection partway through a claim; production is zmxhold.Open.
 	openHold func(ctx context.Context, socketPath string, proto zmxhold.Protocol, size zmxhold.Size) (*zmxhold.Hold, error)
+	// detectProtocol asks a daemon which wire format it reads. A field so a test that counts the
+	// hold's connections need not count the probe's; production is zmxhold.Detect.
+	detectProtocol func(ctx context.Context, socketPath string) (zmxhold.Protocol, error)
 	// now is the clock the hold check paces itself by. Injectable so a test can move it two seconds
 	// without waiting two seconds.
 	now func() time.Time
@@ -430,7 +433,7 @@ type Handler struct {
 // New builds a handler. stateDir is where the resize calibration cache lives; empty disables resize.
 func New(client *agterm.Client, stateDir string) *Handler {
 	h := &Handler{client: client, stateDir: stateDir, history: styled.History,
-		ptySize: ptysize.Read, openHold: zmxhold.Open, now: time.Now, limits: limits.New(stateDir)}
+		ptySize: ptysize.Read, openHold: zmxhold.Open, detectProtocol: zmxhold.Detect, now: time.Now, limits: limits.New(stateDir)}
 	if stateDir != "" {
 		h.store = resize.LoadStore(stateDir)
 	}

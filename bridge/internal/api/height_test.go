@@ -54,11 +54,17 @@ type tallFixture struct {
 	// it to stand for the daemon being replaced.
 	failWindowList, failZmxList bool
 	daemonName                  string
+	// calledOutdated makes agterm call a zmx 1.x daemon outdated, as it does one of an older build.
+	calledOutdated bool
 }
 
 // outdated is what agterm says of the daemon: a pre-1.0 zmx (the fixture's default daemon) is
 // outdated next to the zmx 1.x agterm ships.
-func (f *tallFixture) outdated() bool { return f.daemon.Proto == 0 }
+func (f *tallFixture) outdated() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calledOutdated || f.daemon.Proto == 0
+}
 
 // tallFit builds the fixture. `live` says whether the pane has a running daemon behind it.
 func tallFit(t *testing.T, live bool) *tallFixture {
@@ -140,6 +146,9 @@ func tallFit(t *testing.T, live bool) *tallFixture {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		return f.pty, nil
+	}
+	f.h.detectProtocol = func(context.Context, string) (zmxhold.Protocol, error) {
+		return zmxhold.Protocol(f.daemon.Proto), nil
 	}
 	f.h.now = func() time.Time {
 		f.mu.Lock()
@@ -1300,6 +1309,28 @@ func TestTypingWithADeadHoldGoesThroughAgtermWithThePrefix(t *testing.T) {
 	}
 	if len(typed) != 3 || typed[2] != "\r" {
 		t.Fatalf("after Enter agterm was asked to type %q", typed)
+	}
+}
+
+// agterm calls a daemon outdated when it was started before the last change of the bundled zmx
+// BUILD, which says nothing about its wire format: since agterm 0.51 a zmx 1.0.1 daemon is outdated
+// too. Framed the old way, the daemon threw every claim away and the pane stayed at its own height.
+func TestATallPressSpeaksToAnOutdatedZmx1DaemonInItsOwnFormat(t *testing.T) {
+	f := tallFit(t, true)
+	f.daemon.Proto = 1
+	f.h.detectProtocol = zmxhold.Detect
+	f.set(func() { f.calledOutdated = true })
+
+	if resp := f.press(t, tallRows); resp.Rows != tallRows {
+		t.Fatalf("reply = %+v", resp)
+	}
+
+	if f.daemon.Rejected() != 0 {
+		t.Fatal("the daemon could not frame what the hold sent")
+	}
+	f.daemon.AwaitFrames(t, 3) // Init, claim, Resize
+	if rec := f.h.store.Active; rec == nil || rec.ZmxProtocol != 1 {
+		t.Fatalf("the height record does not say the daemon speaks 1.x: %+v", rec)
 	}
 }
 
