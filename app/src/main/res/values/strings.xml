@@ -472,6 +472,7 @@
     <string name="page_forward">Forward</string>
     <string name="page_failed_because">%1$s. Reload the page, or close it here and open it on your Mac.</string>
     <string name="page_bad_certificate">This site\'s certificate cannot be trusted. Close the page here and open it on your Mac.</string>
+    <string name="page_needs_webview">This phone\'s web component is too old to open a page of your Mac safely. Update Android System WebView in Google Play, or close the page here and open it on your Mac.</string>
     <string name="page_leads_away">This address leads to another site. Open that site in the browser, or close the page here and open it on your Mac.</string>
     <string name="page_unread">Your Mac did not hand the file over: it was moved or is outside the page\'s folder. Close the page here and check the file on your Mac.</string>
     <string name="page_open_browser">Open this link in the browser?</string>

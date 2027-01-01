@@ -48,12 +48,21 @@ class ReviewEndToEndTest {
         val page = arguments.getString("page")
         val notes = arguments.getString("notes")
         val row = arguments.getString("row")
-        assumeTrue("no pages; see scripts/review-end-to-end.sh", page != null && notes != null && row != null)
+        val local = arguments.getString("local")
+        assumeTrue("no pages; see scripts/review-end-to-end.sh", listOf(page, notes, row, local).none { it == null })
         compose.pairWith(code!!)
 
         // A page's own button answers the command that opened it, and the page is over on both sides.
         open(page!!, TAG_PAGE_WEB)
         onPage("(() => { const b = document.querySelector('form button'); if (!b) return false; document.querySelector('form input').value = 'from the phone'; b.click(); return true })()")
+        home()
+
+        // A page that answers on the Mac's own loopback is as alive here: its button posts there, and its events arrive.
+        open(local!!, TAG_PAGE_WEB)
+        onPage("(() => { const b = document.querySelector('button'); if (!b) return false; b.click(); return true })()")
+        onPage("document.querySelector('p').textContent === 'heard'", LONG_WAIT)
+        compose.onNodeWithTag(TAG_PANE_CLOSE).performClick()
+        compose.onNodeWithTag(TAG_PANE_END).performClick()
         home()
 
         // Left in the middle of a word: nothing but leaving hands it over. The review covers the left pane alone, so the
@@ -139,9 +148,9 @@ class ReviewEndToEndTest {
     }
 
     /** Repeats [js] on the page until it says true. Through [compose], because the page is not drawn without it. */
-    private fun onPage(js: String) {
+    private fun onPage(js: String, wait: Long = WAIT) {
         val answer = AtomicReference<String?>()
-        compose.waitUntil(WAIT) {
+        compose.waitUntil(wait) {
             compose.waitForIdle()
             if (answer.get() == "true") return@waitUntil true
             compose.activityRule.scenario.onActivity { activity ->
@@ -161,6 +170,9 @@ class ReviewEndToEndTest {
 
     private companion object {
         const val WAIT = 30_000L
+
+        /** The loopback page's server is silent for 26 s, as a page with nothing new is. */
+        const val LONG_WAIT = 60_000L
         const val SECOND_IS_CHOSEN = "(() => { const c = document.querySelectorAll('.choice.one'); return c.length > 1 && c[1].classList.contains('on') })()"
     }
 }

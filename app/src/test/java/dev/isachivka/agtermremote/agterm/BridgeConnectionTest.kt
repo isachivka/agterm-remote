@@ -1,9 +1,11 @@
 package dev.isachivka.agtermremote.agterm
 
+import dev.isachivka.agtermremote.pages.OfferedPage
 import dev.isachivka.agtermremote.wire.WireException
 import dev.isachivka.agtermremote.wire.WireFailure
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -460,6 +462,37 @@ class BridgeConnectionTest {
     )
 
     private val sentText: String get() = sent.toString(Charsets.UTF_8.name())
+
+    /** After the answer the connection is the page's: bytes, in whatever the page's server speaks. */
+    @Test
+    fun `a page's connection carries bytes as they are`() {
+        val bytes = ByteArray(5_000) { (it * 7).toByte() }
+        var closed = false
+        val connection = BridgeConnection.ofStreams(ByteArrayInputStream("{\"ok\":true}\n".toByteArray() + bytes), sent) { closed = true }
+        val page = connection.connectPage("SESSION-1", Pane.Right, OfferedPage("PAGE-1", 4, JSONObject()))
+
+        assertEquals("page.connect", request().getString("verb"))
+        assertEquals("SESSION-1", request().getString("session"))
+        assertEquals("right", request().getString("pane"))
+        assertEquals("PAGE-1", request().getString("page"))
+        assertEquals(4, request().getInt("offer"))
+        assertTrue(bytes.contentEquals(page.input.readAllBytes()))
+
+        sent.reset()
+        page.output.write(bytes)
+        assertTrue(bytes.contentEquals(sent.toByteArray()))
+        page.close()
+        assertTrue(closed)
+    }
+
+    @Test
+    fun `a page the bridge will not connect says why`() {
+        val refused = assertThrows(BridgeRefused::class.java) {
+            open("""{"ok":false,"error":"that page is no longer open on this phone"}""", "")
+                .connectPage("SESSION-1", Pane.Left, OfferedPage("PAGE-1", 4, JSONObject()))
+        }
+        assertEquals("that page is no longer open on this phone", refused.reason)
+    }
 
     private fun open(vararg replies: String): BridgeConnection =
         BridgeConnection.ofStreams(

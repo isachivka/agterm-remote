@@ -7,9 +7,11 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import kotlin.concurrent.thread
 
 /**
  * The outer half of the wire, exercised as a byte stream against a real WebSocket on the JVM.
@@ -56,6 +58,22 @@ class WebSocketStreamTest {
         }
         assertEquals("short read", size, read)
         return got
+    }
+
+    /** A page's event stream may be silent for longer than any reply may take. */
+    @Test
+    fun `silence ends a wait for a reply, and not a wait that is told to have no end`() {
+        val url = echo()
+
+        WebSocketStream.open(url).use { stream ->
+            stream.quietSeconds = 1
+            val stalled = assertThrows(WireException::class.java) { stream.input.read() }
+            assertEquals(WireFailure.TimedOut(WireFailure.TimedOut.Stage.AwaitingResponse), stalled.failure)
+
+            stream.quietSeconds = null
+            thread { Thread.sleep(1_500); stream.output.write(7) }
+            assertEquals(7, stream.input.read())
+        }
     }
 
     @Test

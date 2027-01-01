@@ -42,6 +42,12 @@ class WebSocketStream private constructor(
     private val failure: AtomicReference<WireFailure?>,
 ) : AutoCloseable {
 
+    /**
+     * How long a read waits. Null only for a connection given over to a page, whose server may have nothing to say for
+     * minutes: a socket that died under it still ends at the ping below.
+     */
+    @Volatile var quietSeconds: Long? = READ_TIMEOUT_SECONDS
+
     /** A received message, or the end of the stream. */
     private sealed interface Chunk {
         @JvmInline value class Data(val bytes: ByteArray) : Chunk
@@ -64,7 +70,7 @@ class WebSocketStream private constructor(
                 if (finished) return -1
                 // Bounded, and the bound names itself. A queue poll with no timeout is precisely the
                 // unbounded wait that turns a buffer bug into a support question.
-                val chunk = incoming.poll(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                val chunk = quietSeconds.let { if (it == null) incoming.take() else incoming.poll(it, TimeUnit.SECONDS) }
                     ?: throw WireException(WireFailure.TimedOut(WireFailure.TimedOut.Stage.AwaitingResponse))
                 when (chunk) {
                     is Chunk.End -> {

@@ -13,6 +13,7 @@ import android.view.ContextThemeWrapper
 import android.view.DragEvent
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ServiceWorkerClient
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -25,11 +26,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.graphics.toColorInt
+import androidx.webkit.Profile
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.isachivka.agtermremote.R
+import dev.isachivka.agtermremote.agterm.copyFor
+import dev.isachivka.agtermremote.pages.PageSocket
 import dev.isachivka.agtermremote.pages.review.PageColors
 import dev.isachivka.agtermremote.pages.review.PageOrigin
 import dev.isachivka.agtermremote.pages.review.PageServeClient
@@ -38,6 +42,7 @@ import dev.isachivka.agtermremote.pages.review.WebLoad
 import dev.isachivka.agtermremote.pages.review.fillParent
 import dev.isachivka.agtermremote.pages.review.forbidden
 import dev.isachivka.agtermremote.pages.review.webTheme
+import dev.isachivka.agtermremote.wire.WireException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +74,8 @@ class LivePage(
     private val fetch: (String) -> PageServeClient.Response,
     /** One request of the page to agterm, and its reply. Blocks. */
     private val bridge: (String) -> String,
+    /** A connection to the server of a page on the Mac's own loopback. Blocks. */
+    private val dial: () -> PageSocket,
     private var colors: PageColors,
     private val onLoad: (WebLoad) -> Unit,
 ) {
@@ -94,7 +101,11 @@ class LivePage(
     private var loader: Job? = null
     private var themeScript: ScriptHandler? = null
     private val origin = PageOrigin.host(page)
-    private val home = (spec.source as? PageSource.Url)?.url
+
+    /** Not without profiles: another page would be given the cookie that opens the door. */
+    private val door = (spec.source as? PageSource.Forwarded)?.takeIf { PageProfiles.supported }?.let { LocalDoor(it.url, dial) }
+    private var profile: Profile? = null
+    private val home = (spec.source as? PageSource.Url)?.url ?: door?.url
     private val nonce = UUID.randomUUID().toString().replace("-", "")
     private val bridged = spec.source is PageSource.File && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
     private val noScript = spec.source is PageSource.File && !spec.javascript
@@ -114,6 +125,7 @@ class LivePage(
         loading = true
         shown = false
         onLoad(WebLoad("loading"))
+        if (spec.source is PageSource.Forwarded && door == null) return fail(UiText.of(R.string.page_needs_webview))
         val view = web ?: newWeb().also { web = it }
         val base = "https://$origin/"
         val css = colors.css(styled = home == null)
@@ -135,6 +147,7 @@ class LivePage(
                         }
                         view.loadDataWithBaseURL(base, html, "text/html", "utf-8", null)
                     }
+                    is PageSource.Forwarded -> enter(view, door!!)
                     is PageSource.Other -> Unit
                 }
             } catch (e: CancellationException) {
@@ -144,6 +157,10 @@ class LivePage(
             }
         }
     }
+
+    /** Loads the page through [door], once the store has the cookie. */
+    private fun enter(view: WebView, door: LocalDoor) =
+        profile!!.cookieManager.setCookie(door.url, door.cookie) { if (web === view) view.loadUrl(door.url) }
 
     /** Loads what is shown now. */
     fun reload() {
@@ -182,6 +199,10 @@ class LivePage(
         detach()
         web?.destroy()
         web = null
+        door?.let {
+            it.close()
+            profile?.cookieManager?.setCookie(it.url, it.noCookie)
+        }
         if (!spec.persistent) PageProfiles.drop(page)
     }
 
@@ -195,7 +216,13 @@ class LivePage(
         onLoad(WebLoad("failed", error = why.get(app), address = address, canGoBack = canBack, canGoForward = canForward))
     }
 
-    private fun allowed(url: String) = home != null && (spec.browse || PageRules.staysHome(url, home))
+    private fun allowed(url: String) = home != null && !astray(url) && (spec.browse || PageRules.staysHome(url, home))
+
+    /**
+     * A page of the Mac's loopback asks for another port of the phone. On the Mac it would reach a neighbour there; here
+     * some app would answer, and be given the cookie that opens [door], since a cookie does not tell ports apart.
+     */
+    private fun astray(url: String) = door != null && PageRules.onThisPhone(url) && !PageRules.staysHome(url, door.url)
 
     private fun paint(view: WebView) {
         view.setBackgroundColor(colors.background.toColorInt())
@@ -208,7 +235,11 @@ class LivePage(
     @SuppressLint("SetJavaScriptEnabled")
     private fun newWeb() = WebView(themed).apply {
         layoutParams = fillParent()
-        PageProfiles.attach(this, page, spec.persistent)
+        profile = PageProfiles.attach(this, page, spec.persistent, (spec.source as? PageSource.Forwarded)?.let { PageRules.site(it.url) })
+        // what a service worker asks for is not told to the web view's own client
+        if (door != null) profile?.serviceWorkerController?.setServiceWorkerClient(object : ServiceWorkerClient() {
+            override fun shouldInterceptRequest(request: WebResourceRequest) = forbidden().takeIf { astray(request.url.toString()) }
+        })
         // Markdown, text and a picture run this app's scripts only. An HTML file without --js runs only the bridge's:
         // PageBridge.noScriptPolicy holds its own ones.
         settings.javaScriptEnabled = if (home != null) spec.javascript else true
@@ -280,7 +311,7 @@ class LivePage(
                     main.post { refuse(url.toString()) }
                     return response(204, "No Content", "text/plain", ByteArray(0))
                 }
-                return null
+                return forbidden().takeIf { astray(url.toString()) }
             }
             val path = url.path ?: return null
             return try {
@@ -324,9 +355,10 @@ class LivePage(
             if (u.host == origin) return if (linked != null) target(u.path.orEmpty()) == null else spec.source !is PageSource.File
             val isWeb = u.scheme == "http" || u.scheme == "https"
             // a frame inside a link's page, such as a map or a video, may be from another site
-            if (home != null && isWeb && (!request.isForMainFrame || allowed(u.toString()))) return false
+            if (home != null && isWeb && (!request.isForMainFrame && !astray(u.toString()) || allowed(u.toString()))) return false
             // asked only after a tap: a script could show the dialog without end
-            if (isWeb && (request.hasGesture() || request.isRedirect)) outside = u
+            // a neighbour of the page on the Mac is not there for the phone's browser either
+            if (isWeb && !astray(u.toString()) && (request.hasGesture() || request.isRedirect)) outside = u
             if (request.isForMainFrame && home != null) refuse(u.toString())
             return true
         }
@@ -376,10 +408,18 @@ class LivePage(
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, r: WebResourceResponse) {
-            if (request.isForMainFrame && request.url.host == origin) {
-                refused = request.url.toString()
-                fail(UiText.of(R.string.page_unread), address(refused))
+            if (!request.isForMainFrame) return
+            val why = when {
+                request.url.host == origin -> UiText.of(R.string.page_unread)
+                r.statusCode != 502 -> return
+                // the door's own answer: the Mac's server was never asked
+                else -> when (val trouble = door?.trouble ?: return) {
+                    is WireException -> UiText.of(copyFor(trouble.failure))
+                    else -> UiText.of(R.string.page_failed_because, trouble.message ?: trouble.toString())
+                }
             }
+            refused = request.url.toString()
+            fail(why, address(refused))
         }
 
         /**
@@ -389,7 +429,7 @@ class LivePage(
         private fun elsewhere(url: String?) = home != null && url != null && !allowed(url)
 
         /** From the page that is on the screen, not from the address the WebView is telling about. */
-        private fun siteOf(view: WebView) = PageRules.site(view.url).takeIf { home != null }
+        private fun siteOf(view: WebView) = PageRules.site(view.url?.let(::onMac)).takeIf { home != null }
 
         private fun history(view: WebView) {
             canBack = navigable && view.canGoBack()
@@ -397,10 +437,13 @@ class LivePage(
         }
     }
 
+    /** This phone's port is nothing to the owner or to agterm. */
+    private fun onMac(url: String) = door?.onMac(url) ?: url
+
     /** The address for the Mac: a path there, or a link, and never this phone's made-up host. */
     private fun address(url: String?): String? {
         val u = Uri.parse(url ?: return null)
-        if (u.host != origin) return url.takeIf { u.scheme == "http" || u.scheme == "https" }
+        if (u.host != origin) return onMac(url).takeIf { u.scheme == "http" || u.scheme == "https" }
         return u.path?.takeIf { it.length > 1 } ?: when (val s = spec.source) {
             is PageSource.Markdown -> s.path
             is PageSource.Text -> s.path

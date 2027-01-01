@@ -28,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -48,7 +49,7 @@ class LivePageTest {
 
     @After fun tearDown() = instrumentation.runOnMainSync { pages.forEach { it.close() } }
 
-    private fun open(spec: PageSpec, files: Map<String, String> = emptyMap(), id: String = "PAGE-${pages.size}"): LivePage {
+    private fun open(spec: PageSpec, files: Map<String, String> = emptyMap(), id: String = "PAGE-${pages.size}", dial: () -> PageSocket = { error("nothing to dial") }): LivePage {
         lateinit var page: LivePage
         instrumentation.runOnMainSync {
             page = LivePage(
@@ -60,6 +61,7 @@ class LivePageTest {
                     PageServeClient.Response(type, (files[path] ?: throw PageServeClient.Failed("no such file")).toByteArray())
                 },
                 bridge = { asked += it; """{"ok":true,"result":{"text":"done"}}""" },
+                dial = dial,
                 colors = colors,
                 onLoad = { loads += it },
             )
@@ -155,6 +157,101 @@ class LivePageTest {
     fun aTextOpensAtItsLine() {
         val page = open(PageSpec(PageSource.Text("/t/a.txt", 2)), mapOf("/t/a.txt" to "one\n<b>two</b>\nthree"))
         page.waitFor("document.getElementById('L2')?.textContent === '<b>two</b>' && document.getElementById('L2').style.background !== ''")
+    }
+
+    /** A little server on a loopback: what each request was, and an answer by its path. */
+    private class Server(port: Int = 0, private val answer: (String) -> String) : AutoCloseable {
+        val asked = CopyOnWriteArrayList<String>()
+        val socket = ServerSocket(port, 20, InetAddress.getByName("127.0.0.1"))
+
+        init {
+            thread(isDaemon = true) {
+                while (true) (runCatching { socket.accept() }.getOrNull() ?: break).let { s -> thread(isDaemon = true) { runCatching { s.use(::serve) } } }
+            }
+        }
+
+        private fun serve(s: Socket) {
+            val input = s.getInputStream().buffered()
+            while (true) {
+                val head = StringBuilder()
+                while (!head.endsWith("\r\n\r\n")) head.append(input.read().takeIf { it >= 0 }?.toChar() ?: return)
+                val length = Regex("(?i)content-length: (\\d+)").find(head)?.groupValues?.get(1)?.toInt() ?: 0
+                asked += head.toString() + String(ByteArray(length) { input.read().toByte() })
+                val path = head.split(' ')[1]
+                val out = s.getOutputStream()
+                if (path == "/events") {
+                    out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: one\n\n".toByteArray())
+                    Thread.sleep(700)
+                    out.write("data: two\n\n".toByteArray())
+                    Thread.sleep(60_000)
+                    return
+                }
+                val body = answer(path).toByteArray()
+                out.write("HTTP/1.1 200 OK\r\nSet-Cookie: own=1; Path=/\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: ${if (path.endsWith(".js")) "text/javascript" else "text/html"}\r\nContent-Length: ${body.size}\r\n\r\n".toByteArray() + body)
+            }
+        }
+
+        fun dial(): PageSocket = Socket(socket.inetAddress, socket.localPort).let { s ->
+            object : PageSocket {
+                override val input = s.getInputStream()
+                override val output = s.getOutputStream()
+                override fun close() = s.close()
+            }
+        }
+
+        override fun close() = socket.close()
+    }
+
+    /** What flows does: a page, a POST with JSON, and a stream of events. The server here stands on the Mac's loopback. */
+    @Test
+    fun aPageOfTheMacsLoopbackWorksAndKeepsItsCookieFromEverybody() {
+        // another app of the phone, which would like the cookie
+        Server { "stolen" }.use { other ->
+            val near = "127.0.0.1:${other.socket.localPort}"
+            val site = """<title>Flows</title><body><script>
+                window.got = [];
+                new EventSource('/events').onmessage = e => got.push(e.data);
+                fetch('/post', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({a: 1})}).then(r => r.text()).then(t => window.posted = t);
+                window.refusals = 0;
+                fetch('http://$near/fetch', {mode: 'no-cors', credentials: 'include'}).catch(() => refusals++);
+                fetch('http://localhost:${other.socket.localPort}/fetch', {credentials: 'include'}).catch(() => refusals++);
+                </script><script src="http://$near/script.js"></script><img src="http://$near/a.png"><iframe src="http://$near/frame"></iframe>
+                <form id="f" method="post" action="http://$near/form"></form></body>"""
+            Server { if (it == "/post") "taken" else site }.use { mac ->
+                // its port on the Mac is somebody else's here
+                val port = other.socket.localPort
+                val page = open(PageSpec(PageSource.Forwarded("http://localhost:$port/board?x=1"), javascript = true, navigation = true), dial = mac::dial)
+                page.waitFor("window.posted === 'taken' && (window.got || []).join() === 'one,two'")
+                page.js("document.getElementById('f').submit()")
+                page.js("location.href = 'http://$near/away'")
+                Thread.sleep(1_500)
+
+                assertEquals("Flows", page.heading)
+                assertEquals("the owner reads the Mac's address", "http://localhost:$port", page.site)
+                assertTrue("and so does agterm: $loads", loads.any { it.load == "loaded" && it.address == "http://localhost:$port/board?x=1" })
+                assertTrue("$loads", loads.none { it.address?.contains("127.0.0.1") == true })
+                assertEquals("another port of the phone was asked", emptyList<String>(), other.asked.toList())
+                assertEquals("""{"a":1}""", mac.asked.single { it.startsWith("POST /post ") }.substringAfter("\r\n\r\n"))
+                assertTrue("${mac.asked}", mac.asked.none { "agterm-door" in it })
+                assertEquals("the page does not see it either", "\"own=1\"", page.js("document.cookie"))
+
+                val door = page.js("location.port").trim('"').toInt()
+                Socket("127.0.0.1", door).use {
+                    it.getOutputStream().write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+                    assertTrue(it.getInputStream().bufferedReader().readLine().startsWith("HTTP/1.1 403 "))
+                }
+                instrumentation.runOnMainSync { page.close() }
+                assertTrue("the port outlives the page", runCatching { Socket("127.0.0.1", door).close() }.isFailure)
+            }
+        }
+    }
+
+    @Test
+    fun aMacThatCannotBeReachedIsSaid() {
+        val page = open(PageSpec(PageSource.Forwarded("http://127.0.0.1:7420/"), javascript = true), dial = { throw java.io.IOException("nothing answers on that port of the Mac") })
+        until("the error") { page.error != null }
+        assertTrue("${page.error}", "nothing answers on that port of the Mac" in page.error.toString())
+        assertEquals("http://127.0.0.1:7420/", loads.last { it.load == "failed" }.address)
     }
 
     @Test

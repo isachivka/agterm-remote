@@ -9,6 +9,8 @@
 # The app pairs through its own screens and answers two pages and three reviews from their rows:
 #   - an HTML page with a form, opened without --js: its button sends the answer. The command waiting on the
 #     Mac must print it;
+#   - a page served on the Mac's own loopback: its button sends a POST, and the event that answers it comes after the
+#     stream has been silent for longer than any reply may take. The server must have the press, and no cookie of ours;
 #   - a Markdown file whose links work: drawn, then ended on the phone. agterm must have closed it;
 #   - a document with a question: the second choice, the phone turned over, back to the Mac, again on the
 #     phone, submitted. The command waiting on the Mac must have that choice, by the user;
@@ -30,6 +32,7 @@ HTML="Phone page $$"
 PAGE="Phone form $$"
 NOTES="Phone notes $$"
 ROW="Phone row $$"
+LOCAL="Phone loopback $$"
 
 (cd "$ROOT/bridge" && go build -o "$STATE.bridge" ./cmd/agterm-remote-bridge)
 rm -rf "$STATE" && mkdir -p "$STATE" && chmod 700 "$STATE"
@@ -40,14 +43,17 @@ DIFF_SESSION="$(new_session)"
 HTML_SESSION="$(new_session "$ROW")"
 PAGE_SESSION="$(new_session)"
 NOTES_SESSION="$(new_session)"
+LOCAL_SESSION="$(new_session)"
 BRIDGE=""
+SERVER=""
 . "$ROOT/scripts/lib/keep-keymap.sh"
 keep_keymap "$STATE/keymap.before"
 
 finish() {
     [ -z "$BRIDGE" ] || { kill "$BRIDGE" 2>/dev/null; wait "$BRIDGE" 2>/dev/null; } || true
+    [ -z "$SERVER" ] || kill "$SERVER" 2>/dev/null || true
     restore_keymap
-    for s in "$SESSION" "$DIFF_SESSION" "$HTML_SESSION" "$PAGE_SESSION" "$NOTES_SESSION"; do agtermctl session close --target "$s" >/dev/null 2>&1 || true; done
+    for s in "$SESSION" "$DIFF_SESSION" "$HTML_SESSION" "$PAGE_SESSION" "$NOTES_SESSION" "$LOCAL_SESSION"; do agtermctl session close --target "$s" >/dev/null 2>&1 || true; done
 }
 trap finish EXIT
 
@@ -62,6 +68,8 @@ cat > "$STATE/$PAGE.html" <<EOF
 <form data-agterm="session.overlay.submit"><input name="value"> <button>Send</button></form>
 EOF
 printf '# Rendered notes\n\n[more](more.md)\n' > "$STATE/$NOTES.md"
+python3 "$ROOT/scripts/lib/loopback-page.py" "$LOCAL" "$STATE/loopback.port" > "$STATE/loopback.log" 2>&1 &
+SERVER=$!
 mkdir "$STATE/repo"
 (
     cd "$STATE/repo"
@@ -81,6 +89,7 @@ DIFF_ID="$(cd "$STATE/repo" && agtermctl review open --diff HEAD --title "$DIFF"
 agtermctl session overlay open --html "$STATE/$PAGE.html" --block --target "$PAGE_SESSION" > "$STATE/page.json" 2> "$STATE/page.err" &
 PAGE_WAITING=$!
 agtermctl session overlay open --markdown "$STATE/$NOTES.md" --navigation --target "$NOTES_SESSION" >/dev/null
+agtermctl session overlay open --url "http://127.0.0.1:$(cat "$STATE/loopback.port")/" --js --target "$LOCAL_SESSION" >/dev/null
 HTML_ID="$(agtermctl review open "$STATE/page.html" --render --title "$HTML" --target "$HTML_SESSION")"
 
 "$STATE.bridge" --pages --listen "127.0.0.1:$PORT" --advertise "127.0.0.1:$PORT" --state-dir "$STATE" --log "$STATE/bridge.log" &
@@ -110,13 +119,16 @@ OUT="$STATE/instrument.txt"
 "$ADB" shell am instrument -w -r \
     -e class "$PACKAGE.pages.ReviewEndToEndTest" \
     -e pairingCode "$CODE" \
-    -e review "'$TITLE'" -e diff "'$DIFF'" -e html "'$HTML'" -e page "'$PAGE'" -e notes "'$NOTES'" -e row "'$ROW'" \
+    -e review "'$TITLE'" -e diff "'$DIFF'" -e html "'$HTML'" -e page "'$PAGE'" -e notes "'$NOTES'" -e row "'$ROW'" -e local "'$LOCAL'" \
     "$PACKAGE.test/androidx.test.runner.AndroidJUnitRunner" > "$OUT" 2>&1 || true
 "$ROOT/scripts/lib/instrumentation-verdict.sh" "$OUT" 1 reviewsAreNotedReturnedCancelledAndSubmitted
 
 wait "$PAGE_WAITING" || { echo "the command that opened the page says it was not answered" >&2; cat "$STATE/page.json" "$STATE/page.err" >&2; exit 1; }
 grep -q "from the phone" "$STATE/page.json" || { echo "the page's answer is not what the phone sent" >&2; cat "$STATE/page.json" >&2; exit 1; }
 echo "the command that opened the page got the answer typed on the phone"
+grep -q '^POST /press .*"from":"the phone"' "$STATE/loopback.log" || { echo "the loopback page's server did not get the press" >&2; cat "$STATE/loopback.log" >&2; exit 1; }
+if grep -q "agterm-door" "$STATE/loopback.log"; then echo "the phone's own cookie reached the page's server" >&2; exit 1; fi
+echo "the page on the Mac's loopback got the press from the phone, and no cookie of the app"
 if agtermctl tree --json | grep -q "$NOTES.md"; then echo "the Markdown page closed on the phone is still open in agterm" >&2; exit 1; fi
 echo "the Markdown page closed on the phone is closed in agterm"
 
