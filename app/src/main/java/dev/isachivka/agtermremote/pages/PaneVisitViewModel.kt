@@ -63,13 +63,16 @@ class PaneVisitViewModel(private val app: Context, private val connect: () -> Br
      * Brings the page over [now] here, or lets go of the one that is no longer over it.
      *
      * [cover] is the pane to take for [now], or null for none. A page that is here stays when the list no longer has it:
-     * the page itself knows first when it is over.
+     * the page itself knows first when it is over. False: a page here is sending its answer, so ask again soon.
      */
-    fun follow(session: BridgeSession, now: Pane, cover: Pane?) {
-        val stays = visit != null && this.session?.id == session.id && (taken == cover || shown == now && (cover == null || visit?.answering == true))
-        if (stays) shown = now
+    fun follow(session: BridgeSession, now: Pane, cover: Pane?): Boolean {
+        val here = visit != null && this.session?.id == session.id
+        val waits = here && taken != cover && cover != null && shown == now && visit?.answering == true
+        if (here && (taken == cover || shown == now && cover == null)) shown = now
+        else if (waits) return false
         else if (cover != null) open(session, cover, now)
         else close()
+        return true
     }
 
     /**

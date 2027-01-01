@@ -81,6 +81,8 @@ fun PaneScreen(
     shown: Pane,
     /** Another page waits over the other pane. */
     waiting: Boolean,
+    /** The pages the owner went past to the terminal, by id. */
+    passed: Set<String>,
     actions: PaneActions,
     modifier: Modifier = Modifier,
 ) {
@@ -104,10 +106,12 @@ fun PaneScreen(
     }
 
     // With the left pane come its own pages too, which are not over the right one.
-    val beside = session.pagesBeside(shown)
+    val beside = session.pagesBeside(shown) + passed
+    val expected = session.pageOver(shown, passed)?.id
     val here = state.pages.filter { it.offered.id !in beside }
-    val page = here.filter { !it.hidden }.let { open -> open.firstOrNull { it.offered.id == session.pageOver(shown)?.id } ?: open.lastOrNull() }
-    val nothingHere = over == null && here.isEmpty() && state.pages.isNotEmpty()
+    val page = here.filter { !it.hidden }.let { open -> open.firstOrNull { it.offered.id == expected } ?: open.lastOrNull() }
+    // While one is still expected, it is on its way.
+    val nothingHere = over == null && here.isEmpty() && state.pages.isNotEmpty() && expected == null
     LaunchedEffect(nothingHere) { if (nothingHere) actions.done() }
     var ending by remember(page?.offered?.id, page?.offered?.offer) { mutableStateOf(false) }
     val colors = pageColors(page?.spec?.backgroundColor)

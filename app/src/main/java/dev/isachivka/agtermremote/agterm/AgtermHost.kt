@@ -48,6 +48,9 @@ fun agtermViewModel(): AgtermViewModel {
 /** How long a page opened on the Mac may go unseen over an open session. */
 private const val LABELS_MS = 5_000L
 
+/** How often a page that is sending its answer is asked whether it is done, when another is to take its place. */
+private const val ANSWER_MS = 300L
+
 /**
  * Assembles the module: the paired profile, the phone's own key, the connection, the screen.
  *
@@ -185,7 +188,7 @@ fun AgtermHost(
     val visit = visits.visit
     LaunchedEffect(watched, paneShown, cover, visit == null) {
         // No session is also a link that broke and is being healed, and a page outlives that.
-        watching?.let { visits.follow(it, paneShown, cover) }
+        watching?.let { while (!visits.follow(it, paneShown, cover)) delay(ANSWER_MS) }
     }
     if (visit != null) {
         LaunchedEffect(mutation) {
@@ -208,6 +211,7 @@ fun AgtermHost(
                 session = session,
                 shown = paneShown,
                 waiting = session.waitsBeside(paneShown, visits.passed),
+                passed = visits.passed,
                 actions = PaneActions(
                     back = {
                         visits.close()
