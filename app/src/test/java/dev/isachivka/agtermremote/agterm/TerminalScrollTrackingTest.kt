@@ -103,6 +103,39 @@ class TerminalScrollTrackingTest {
         job.cancel()
     }
 
+    /** Opening a session: the landing and the new maximum arrive as one sample. */
+    @Test
+    fun `a landing that arrives together with a new maximum is remembered`() = runBlocking {
+        val offset = mutableStateOf(0)
+        val max = mutableStateOf(873)
+        var remembered = true
+
+        val job = CoroutineScope(Dispatchers.Unconfined).launch {
+            TerminalScroll.trackAtBottom(
+                transitionInFlight = { false },
+                offset = { offset.value },
+                max = { max.value },
+            ) { remembered = it }
+        }
+        settle()
+        assertFalse(remembered)
+
+        offset.value = 827
+        max.value = 827
+        settle()
+        assertTrue("the view is at the end and the memory says it is not", remembered)
+
+        // A reader whose screen shrinks under them is pulled back to the end, which is not a landing.
+        offset.value = 300
+        settle()
+        offset.value = 200
+        max.value = 200
+        settle()
+        assertFalse("a shorter screen turned a reader into a follower", remembered)
+
+        job.cancel()
+    }
+
     /**
      * `snapshotFlow` emits when the snapshot it read is applied, so a test that mutates state has to
      * push the apply through itself. Without this the flow never sees anything and both tests above

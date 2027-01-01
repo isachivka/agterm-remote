@@ -40,7 +40,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class VoiceTarget(val id: String, val peer: String, val group: String, val title: String)
 internal data class VoiceClip(val id: String, val wave: ByteArray)
-private data class Turn(val target: VoiceTarget, val bytes: ByteArray)
 
 internal const val MAX_RECORDING_BYTES = 120 * 32000
 
@@ -145,7 +144,7 @@ internal suspend fun play(
 }
 
 @Composable
-internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit, initialSession: String? = null) {
+internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit) {
     BackHandler(onBack = back)
     val context = LocalContext.current
     val view = androidx.compose.ui.platform.LocalView.current
@@ -156,27 +155,22 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit, initia
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val prefs = remember { context.getSharedPreferences("voice", Context.MODE_PRIVATE) }
-    var selected by rememberSaveable { mutableStateOf(initialSession ?: prefs.getString("session", null)) }
+    var selected by rememberSaveable { mutableStateOf(prefs.getString("session", null)) }
     var query by rememberSaveable { mutableStateOf("") }
-    var rows by remember { mutableStateOf(emptyList<VoiceTarget>()) }
     var refresh by remember { mutableIntStateOf(0) }
-    var ready by remember { mutableStateOf(false) }
-    var recording by remember { mutableStateOf(false) }
-    var playerJob by remember { mutableStateOf<Job?>(null) }
-    var playing by remember { mutableStateOf(false) }
-    var outgoing by remember { mutableStateOf<Turn?>(null) }
-    var status by remember { mutableStateOf("Connecting…") }
-    var ack by rememberSaveable { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val ack = rememberSaveable { mutableStateOf("") }
+    val talk = remember { VoiceTalk(scope, ack).apply { play = { play(context, it) } } }
+    val rows = talk.targets
     var granted by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         granted = it
-        status = if (it) "Ready" else "Microphone access required"
+        talk.say(if (it) "Ready" else "Microphone access required")
     }
     val target = rows.find { it.id == selected }
-    val scope = rememberCoroutineScope()
-    var recorder by remember { mutableStateOf<Job?>(null) }
 
     var chooseMic by remember { mutableStateOf(false) }
+    LaunchedEffect(chooseMic) { talk.paused = chooseMic }
     var pendingTarget by remember { mutableStateOf<VoiceTarget?>(null) }
     var bluetoothDenied by remember { mutableStateOf(false) }
     val nearby = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
@@ -185,7 +179,7 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit, initia
         bluetoothDenied = !allowed
         if (allowed && requested != null && selected == requested.id && granted) {
             chooseMic = false
-            HeadsetService.start(context, requested, ack, MicSource.AIRPODS)
+            HeadsetService.start(context, requested, talk.ack, MicSource.AIRPODS)
         }
     }
     val headset by HeadsetService.state.collectAsState()
@@ -196,71 +190,15 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit, initia
 
     LaunchedEffect(lifecycle, refresh) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            granted = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            status = "Connecting…"
-            try {
-                val link = VoiceLink(open)
-                link.use {
-                    rows = withContext(Dispatchers.IO) { link.voiceTargets() }
-                    status = if (rows.isEmpty()) "No reachable left panes" else "Ready"
-                    ready = true
-                    while (isActive) {
-                        val turn = outgoing
-                        if (turn != null) {
-                            status = "Transcribing on Mac…"
-                            try {
-                                withContext(Dispatchers.IO) { link.sendVoice(turn.target, turn.bytes) }
-                                status = "Sent · waiting for reply"
-                            } catch (e: BridgeRefused) {
-                                status = e.reason
-                            } finally {
-                                outgoing = null
-                            }
-                        }
-                        if (!recording && !chooseMic) {
-                            val clip = withContext(Dispatchers.IO) { link.pollVoice(ack) }
-                            if (clip != null && !recording && !chooseMic && outgoing == null) {
-                                playing = true
-                                status = "Speaking"
-                                try {
-                                    coroutineScope {
-                                        val job = launch { play(context, clip.wave) }
-                                        playerJob = job
-                                        job.join()
-                                    }
-                                    status = "Ready"
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    status = "Could not play reply"
-                                }
-                                playerJob = null
-                                ack = clip.id
-                                playing = false
-                            }
-                        }
-                        delay(600)
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: BridgeRefused) {
-                status = e.reason
-            } catch (_: Exception) {
-                status = "Connection lost · refresh to reconnect"
-            } finally {
-                ready = false
-                recorder?.cancel()
-                recording = false
-                playing = false
-                outgoing = null
-            }
+            granted = context.allows(Manifest.permission.RECORD_AUDIO)
+            talk.say("Connecting…")
+            talk.run(open, lost = "Connection lost · refresh to reconnect")
         }
     }
 
     val colors = MaterialTheme.colorScheme
-    val enabled = ready && target != null && outgoing == null && !playing
-    val idle = !recording && outgoing == null && !playing
+    val enabled = talk.canTalk && target != null
+    val idle = talk.idle
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding().padding(horizontal = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
@@ -276,14 +214,7 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit, initia
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     placeholder = { Text("Find session or workspace") }, singleLine = true)
             }
-            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-            LaunchedEffect(rows, initialSession) {
-                if (initialSession != null && selected == initialSession && query.isEmpty()) {
-                    val index = rows.indexOfFirst { it.id == initialSession }
-                    if (index >= 0) listState.scrollToItem(index)
-                }
-            }
-            LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(rows.filter { rows.size <= 5 || it.title.contains(query, true) || it.group.contains(query, true) }, key = { it.id }) { row ->
                     val active = target == row
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
@@ -300,8 +231,7 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit, initia
                     }
                 }
             }
-            val unavailable = ready && initialSession != null && initialSession == selected && target == null
-            Text(target?.title ?: if (unavailable) "Session unavailable · check left pane" else "Choose a session",
+            Text(target?.title ?: "Choose a session",
                 Modifier.padding(top = 16.dp),
                 fontWeight = FontWeight.Bold, maxLines = 1)
             if (chooseMic && target != null) {
@@ -322,7 +252,7 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit, initia
                                         nearby.launch(Manifest.permission.BLUETOOTH_CONNECT)
                                     } else {
                                         chooseMic = false
-                                        HeadsetService.start(context, target, ack, mic)
+                                        HeadsetService.start(context, target, talk.ack, mic)
                                     }
                                 }) { Text(mic.label) }
                             }
@@ -332,53 +262,32 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit, initia
                 )
             }
             headset.error?.let { Text(it, color = colors.error) }
-            OutlinedButton(enabled = ready && target != null && !recording && outgoing == null, onClick = {
-                playerJob?.cancel()
+            OutlinedButton(enabled = talk.ready && target != null && !talk.recording && !talk.sending, onClick = {
+                talk.stopPlaying()
                 if (!granted) permission.launch(Manifest.permission.RECORD_AUDIO)
                 else if (target != null) chooseMic = true
             }) { Text(if (granted) "Headset · screen off" else "Enable microphone") }
-            Text(if (recording) "Recording · release to send" else status,
+            Text(talk.status,
                 Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
             val color = when {
-                recording -> colors.error
+                talk.recording -> colors.error
                 enabled -> colors.primary
                 else -> colors.surfaceVariant
             }
             Box(Modifier.padding(bottom = 20.dp).size(142.dp).clip(CircleShape).background(color)
                 .pointerInput(enabled, target, granted) {
-                    if (!enabled) return@pointerInput
+                    if (!enabled || target == null) return@pointerInput
                     detectTapGestures(onPress = {
-                        if (!granted) {
-                            permission.launch(Manifest.permission.RECORD_AUDIO)
-                            return@detectTapGestures
-                        }
-                        val held = AtomicBoolean(true)
-                        recording = true
-                        val audio = scope.async {
-                            try { capture(held) }
-                            catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { byteArrayOf() }
-                        }
-                        recorder = audio
-                        try {
-                            val released = tryAwaitRelease()
-                            held.set(false)
-                            val bytes = audio.await()
-                            if (released && ready && bytes.size >= 8000) outgoing = Turn(target, bytes)
-                            else status = if (released) "Hold longer or check microphone" else "Cancelled"
-                        } finally {
-                            held.set(false)
-                            audio.cancel()
-                            recording = false
-                        }
+                        if (granted) with(talk) { hold(target, context, MicSource.PHONE) }
+                        else permission.launch(Manifest.permission.RECORD_AUDIO)
                     })
                 }, contentAlignment = Alignment.Center) {
                 Text(when {
-                    recording -> "Release"
+                    talk.recording -> "Release"
                     enabled && !granted -> "Enable mic"
                     else -> "Hold to talk"
                 }, fontWeight = FontWeight.Bold, color = when {
-                    recording -> colors.onError
+                    talk.recording -> colors.onError
                     enabled -> colors.onPrimary
                     else -> colors.onSurfaceVariant
                 })
@@ -389,7 +298,6 @@ internal fun VoiceScreen(open: () -> BridgeConnection?, back: () -> Unit, initia
 
 @Composable
 private fun HeadsetPanel(state: HeadsetState, stop: () -> Unit) {
-    val context = LocalContext.current
     BackHandler(onBack = stop)
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -400,19 +308,7 @@ private fun HeadsetPanel(state: HeadsetState, stop: () -> Unit) {
             Text(state.mic.label)
             Text(state.title, style = MaterialTheme.typography.titleMedium)
             Text(state.status, color = MaterialTheme.colorScheme.primary)
-            if (state.paused) {
-                Button(onClick = { HeadsetService.action(context, HeadsetService.RESUME) }) {
-                    Text("Resume headset")
-                }
-                Text("Only the latest missed reply is kept. It won't play automatically.")
-            } else {
-                if (state.missed) {
-                    OutlinedButton(onClick = { HeadsetService.action(context, HeadsetService.REPLAY) }) {
-                        Text("Play latest missed reply")
-                    }
-                }
-                Text("After the ready tone, lock your phone. Press once to record, speak after the beep, then press again to send.")
-            }
+            HeadsetNotes(state)
             Text("Media button events · ${state.presses}", style = MaterialTheme.typography.labelMedium)
             OutlinedButton(onClick = stop) { Text("Stop headset mode") }
         }
