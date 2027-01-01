@@ -592,8 +592,11 @@ class AgtermSessions(
      * [AgtermUiState.Sessions.refreshing], which is the same fact rendered for the owner: the state
      * lags by a coroutine dispatch, so a pull arriving before that write would slip past a check on it
      * and start a duplicate round trip.
+     *
+     * The [epoch] of the fetch rather than a flag: one still waiting for a laptop that was since forgotten
+     * must not stop the new one from being asked.
      */
-    private var fetching = false
+    private var fetchingIn: Int? = null
 
     /**
      * The input bar, held apart from [state] on purpose.
@@ -661,6 +664,21 @@ class AgtermSessions(
     private var recovering = false
 
     private var connection: BridgeConnection? = null
+
+    /**
+     * Which stretch between two [release]s this is. An operation belongs to the one it started in: what it
+     * brings back after that has ended is about a laptop the owner has left, so it is thrown away.
+     */
+    @Volatile private var epoch = 0
+
+    /** Holds [epoch] still while something that belongs to it is written. */
+    private val epochLock = Any()
+
+    /** Runs [write] unless the epoch [mine] has ended; false when it has. */
+    private fun ifCurrent(mine: Int, write: () -> Unit): Boolean = synchronized(epochLock) {
+        (epoch == mine).also { if (it) write() }
+    }
+
     private var poller: Job? = null
 
     /**
@@ -747,8 +765,9 @@ class AgtermSessions(
         // answered by the round already asking the same question rather than by a duplicate - the same
         // answer HomeScreen's launch check gives, so the two screens behave alike. Nothing is
         // cancelled: the reply that is coming is the reply they wanted.
-        if (fetching) return
-        fetching = true
+        val mine = epoch
+        if (fetchingIn == mine) return
+        fetchingIn = mine
         try {
             // Loading is a state for "nothing to show yet", and only then.
             val showing = _state.value as? AgtermUiState.Sessions
@@ -772,11 +791,13 @@ class AgtermSessions(
                 // source. That matters because leaving and returning is the owner's current workaround
                 // for a stale toggle - if this read from anywhere else, the workaround and the poll
                 // could disagree, and the state they trust most would be the one we had not corrected.
-                _fit.value = FitState(enabled = listing.fitEnabled, columns = listing.fitColumns, rows = listing.fitRows)
-                _state.value = AgtermUiState.Sessions(listing.sessions, workspaces = listing.workspaces)
+                ifCurrent(mine) {
+                    _fit.value = FitState(enabled = listing.fitEnabled, columns = listing.fitColumns, rows = listing.fitRows)
+                    _state.value = AgtermUiState.Sessions(listing.sessions, workspaces = listing.workspaces)
+                }
             }
         } finally {
-            fetching = false
+            if (fetchingIn == mine) fetchingIn = null
             // **The spinner never outlives the fetch, whichever way the fetch ended.**
             //
             // A failure usually replaces the list with Failed or Refused, so there is no Sessions left
@@ -784,9 +805,11 @@ class AgtermSessions(
             // still showing - a failure that did not move the screen, or a cancellation - this is what
             // stops the indicator spinning over a screen that has stopped, which is the exact defect
             // HomeScreen's comment describes and this project keeps meeting.
-            (_state.value as? AgtermUiState.Sessions)
-                ?.takeIf { it.refreshing }
-                ?.let { _state.value = it.copy(refreshing = false) }
+            ifCurrent(mine) {
+                (_state.value as? AgtermUiState.Sessions)
+                    ?.takeIf { it.refreshing }
+                    ?.let { _state.value = it.copy(refreshing = false) }
+            }
         }
     }
 
@@ -1538,6 +1561,11 @@ class AgtermSessions(
 
     /** Called when the screen goes away. Frees the connection rather than holding one in the background. */
     fun release() {
+        // First, so that nothing still under way writes over what is cleared below.
+        synchronized(epochLock) {
+            epoch++
+            dropConnection()
+        }
         // **Back to "not known yet", never to "off".** The setting lives on the laptop and survives
         // this connection; asserting off here would be inventing an answer about their window, which
         // is the second-source-of-truth bug this whole change removes. The next reply says what it is.
@@ -1556,8 +1584,6 @@ class AgtermSessions(
         healer?.cancel()
         healer = null
         lastWatched = null
-        runCatching { connection?.close() }
-        connection = null
     }
 
     /**
@@ -1603,7 +1629,7 @@ class AgtermSessions(
          */
         onRefused: (() -> Unit)? = null,
         block: (BridgeConnection) -> Unit,
-    ): Boolean = attemptWithConnection(block, onRefusedContent, onRefused, attempt = 0)
+    ): Boolean = attemptWithConnection(block, onRefusedContent, onRefused, attempt = 0, mine = epoch)
 
     /**
      * One attempt, and the retry that follows a transient failure.
@@ -1617,9 +1643,12 @@ class AgtermSessions(
         onRefusedContent: (String) -> Unit,
         onRefused: (() -> Unit)?,
         attempt: Int,
+        mine: Int,
     ): Boolean =
         withContext(io) {
             try {
+                // Released while a retry was waiting.
+                if (epoch != mine) return@withContext false
                 // The key first, before any socket exists to be blamed for it. This is the guard that
                 // keeps the owner's complaint 5 from coming back: a phone that cannot use its own key
                 // must never report that the laptop is not answering.
@@ -1630,7 +1659,7 @@ class AgtermSessions(
                         // prompt for - the remedy is a new identity, which the owner asks for on the
                         // pairing screen.
                         SigningState.Unusable -> {
-                            _state.value = AgtermUiState.Failed(WireFailure.IdentityUnusable)
+                            ifCurrent(mine) { _state.value = AgtermUiState.Failed(WireFailure.IdentityUnusable) }
                             return@withContext false
                         }
                         // No key at all. Fall through and let connect() answer - which says NotPaired
@@ -1640,21 +1669,28 @@ class AgtermSessions(
                         SigningState.Absent -> Unit
                     }
                 }
-                val bridge = connection ?: connect() ?: run {
-                    _state.value = AgtermUiState.NotPaired
+                val held = connection
+                val bridge = held ?: connect() ?: run {
+                    ifCurrent(mine) { _state.value = AgtermUiState.NotPaired }
                     return@withContext false
                 }
-                connection = bridge
+                if (!ifCurrent(mine) { connection = bridge }) {
+                    // Released while it was being made, so nobody else knows of it to close it.
+                    if (held == null) runCatching { bridge.close() }
+                    return@withContext false
+                }
                 block(bridge)
                 // Something worked. If something had failed on the way here, that is a recovery the
                 // owner watched happen with no explanation - see LinkNote.
-                if (recovering) {
-                    recovering = false
-                    _link.value = LinkNote.Reconnected
+                ifCurrent(mine) {
+                    if (recovering) {
+                        recovering = false
+                        _link.value = LinkNote.Reconnected
+                    }
                 }
                 true
             } catch (e: WireException) {
-                dropConnection()
+                if (!ifCurrent(mine) { dropConnection() }) return@withContext false
                 // **A bridge that is restarting is not an error screen.** See Reconnect: a refused
                 // connection, or a router with nothing behind it, is what a two-second deploy looks
                 // like from here, and it heals on its own. Anything about identity goes straight to
@@ -1664,14 +1700,18 @@ class AgtermSessions(
                     // doing, and until now the owner saw a frozen screen and no account of the gap.
                     // The note says that and nothing about why - from here a restarting bridge, a
                     // sleeping laptop and a lost network are the same silence.
-                    recovering = true
-                    _link.value = LinkNote.Reconnecting
+                    ifCurrent(mine) {
+                        recovering = true
+                        _link.value = LinkNote.Reconnecting
+                    }
                     delay(Reconnect.QUIET_RETRY_DELAYS_MS[attempt])
-                    return@withContext attemptWithConnection(block, onRefusedContent, onRefused, attempt + 1)
+                    return@withContext attemptWithConnection(block, onRefusedContent, onRefused, attempt + 1, mine)
                 }
-                _state.value = AgtermUiState.Failed(e.failure)
-                // Keep trying on its own once the screen is up, so it heals without a tap.
-                startHealing(e.failure)
+                ifCurrent(mine) {
+                    _state.value = AgtermUiState.Failed(e.failure)
+                    // Keep trying on its own once the screen is up, so it heals without a tap.
+                    startHealing(e.failure)
+                }
                 false
             } catch (e: ContentRefused) {
                 // **The connection is fine and the screen stays exactly where it is.**
@@ -1687,6 +1727,7 @@ class AgtermSessions(
                 onRefusedContent(e.reason)
                 false
             } catch (e: BridgeRefused) {
+                if (epoch != mine) return@withContext false
                 // **A caller that took responsibility for the refusal keeps the screen**.
                 //
                 // Checked before the pane fallback and before anything is dropped, because a caller
@@ -1732,17 +1773,21 @@ class AgtermSessions(
                 // `detail` is the far end's own words kept beside it, in
                 // [AgtermUiState.Refused]. Nothing here invents a cause, which is the rule the
                 // comment meant to defend.
-                dropConnection()
-                _state.value = AgtermUiState.Refused(e.reason, e.detail)
+                ifCurrent(mine) {
+                    dropConnection()
+                    _state.value = AgtermUiState.Refused(e.reason, e.detail)
+                }
                 false
             } catch (e: Exception) {
-                dropConnection()
+                if (!ifCurrent(mine) { dropConnection() }) return@withContext false
                 if (attempt < Reconnect.QUIET_RETRY_DELAYS_MS.size) {
                     delay(Reconnect.QUIET_RETRY_DELAYS_MS[attempt])
-                    return@withContext attemptWithConnection(block, onRefusedContent, onRefused, attempt + 1)
+                    return@withContext attemptWithConnection(block, onRefusedContent, onRefused, attempt + 1, mine)
                 }
-                _state.value = AgtermUiState.Failed(WireFailure.CannotReach)
-                startHealing(WireFailure.CannotReach)
+                ifCurrent(mine) {
+                    _state.value = AgtermUiState.Failed(WireFailure.CannotReach)
+                    startHealing(WireFailure.CannotReach)
+                }
                 false
             }
         }
@@ -1762,6 +1807,7 @@ class AgtermSessions(
     private fun startHealing(failure: WireFailure) {
         if (!Reconnect.isTransient(failure)) return
         if (healer?.isActive == true) return
+        val mine = epoch
         healer = scope.launch {
             while (isActive && _state.value is AgtermUiState.Failed) {
                 delay(Reconnect.HEAL_INTERVAL_MS)
@@ -1772,8 +1818,10 @@ class AgtermSessions(
                 // would be a loop that silently accomplishes nothing.
                 val resumed = withConnection { bridge ->
                     val listing = bridge.sessions()
-                    _fit.value = FitState(enabled = listing.fitEnabled, columns = listing.fitColumns, rows = listing.fitRows)
-                    _state.value = AgtermUiState.Sessions(listing.sessions)
+                    ifCurrent(mine) {
+                        _fit.value = FitState(enabled = listing.fitEnabled, columns = listing.fitColumns, rows = listing.fitRows)
+                        _state.value = AgtermUiState.Sessions(listing.sessions)
+                    }
                 }
                 if (!resumed) continue
 

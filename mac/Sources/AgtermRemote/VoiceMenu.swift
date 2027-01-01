@@ -1,3 +1,4 @@
+import AgtermRemoteCore
 import AppKit
 import AVFoundation
 
@@ -26,10 +27,16 @@ final class VoiceMenu: NSObject, NSMenuDelegate {
     let folder = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".config/agterm-voice")
     weak var entry: NSMenuItem?
-    var worker: Process?
-    var changing = false
+    var worker: Process? { didSet { onChange() } }
+    var changing = false { didSet { onChange() } }
+    /// Something the panel's card says about voice may have moved.
+    var onChange: () -> Void = {}
+    /// The last catalogue read for the card, and whether one was read at all.
+    private var catalogue: [Destination]?
+    private var catalogueWasRead = false
+    private var catalogueTimer: Timer?
     var quitting = false
-    var status = "Off"
+    var status = "Off" { didSet { onChange() } }
     var address = ""
     var output: Pipe?
     var buffer = Data()
@@ -149,6 +156,58 @@ final class VoiceMenu: NSObject, NSMenuDelegate {
 
     @objc func choose(_ entry: NSMenuItem) {
         guard let (path, id) = entry.representedObject as? (URL, String) else { return }
+        choose(id, in: path)
+    }
+
+    func choose(session id: String) {
+        guard let settings = try? settings() else { return }
+        choose(id, in: profile(settings))
+        onChange()
+    }
+
+    /// **The panel does not say when somebody opens a menu**, so the sessions are read ahead of that while
+    /// the card is in it, and not at all otherwise: each read starts the bridge's catalogue command.
+    func keepCatalogue(_ on: Bool) {
+        catalogueTimer?.invalidate()
+        catalogueTimer = nil
+        guard on else { return }
+        readCatalogue()
+        let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.readCatalogue() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        catalogueTimer = timer
+    }
+
+    private func readCatalogue() {
+        guard let settings = try? settings(), settings.setup == "agterm" else { return }
+        let path = profile(settings)
+        Task { @MainActor in
+            catalogue = await Task.detached { try? self.listSessions(path) }.value
+            catalogueWasRead = true
+            onChange()
+        }
+    }
+
+    var card: VoiceCard {
+        let settings = try? settings()
+        let config = settings.map { folder.appendingPathComponent($0.config ?? "config.toml").path }
+        var sessions = VoiceCard.Sessions.none
+        if let settings, settings.setup == "agterm" {
+            if let catalogue, let saved = try? selection(profile(settings)) {
+                sessions = .list(catalogue.map {
+                    .init(id: $0.id, group: $0.group, title: $0.title, reachable: $0.peer != nil)
+                }, selected: saved.session)
+            } else {
+                sessions = catalogueWasRead ? .unreadable : .loading
+            }
+        }
+        return VoiceCard(
+            status: status, configured: config.map(FileManager.default.fileExists) ?? false,
+            micIsOn: worker != nil, changing: changing, sessions: sessions)
+    }
+
+    private func choose(_ id: String, in path: URL) {
         do {
             var saved = try selection(path)
             saved.session = id

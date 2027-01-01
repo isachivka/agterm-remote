@@ -126,6 +126,21 @@ func (d *Daemon) read(i int, conn net.Conn) {
 		if _, err := io.ReadFull(conn, payload); err != nil {
 			return
 		}
+		// Info is the question a protocol probe asks. Answered, and not recorded: it is not part of
+		// what a hold puts on the wire.
+		if header[0] == 6 && n == 0 {
+			reply := []byte{6, 0, 0, 0, 0, 0, 0, 0}
+			if proto == 1 {
+				reply[1] = 1
+				binary.LittleEndian.PutUint32(reply[4:8], 4)
+			} else {
+				binary.LittleEndian.PutUint32(reply[1:5], 4)
+			}
+			if _, err := conn.Write(append(reply, 1, 2, 3, 4)); err != nil {
+				return
+			}
+			continue
+		}
 		d.mu.Lock()
 		d.frames = append(d.frames, Frame{Conn: i, Tag: header[0], Payload: payload})
 		drop := d.dropOnInput && header[0] == 0

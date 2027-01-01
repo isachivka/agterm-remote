@@ -72,7 +72,9 @@ import (
 // resize path, which is under opMu. Lock order is opMu, then height.mu, everywhere; nothing that
 // holds height.mu takes opMu.
 type heightState struct {
-	mu sync.Mutex
+	// protocols is the wire format of every outdated daemon asked so far. See protocolOf.
+	protocols sync.Map
+	mu        sync.Mutex
 	// held is the connection holding the pty, or nil. Nil after a restart even when the store says
 	// a height is in force: that hold died with the old process and only Restore can undo it.
 	held *heightHold
@@ -126,6 +128,8 @@ type tallPlan struct {
 	reason     string
 	entry      agterm.ZmxEntry
 	socketPath string
+	// proto is the wire format the daemon reads.
+	proto zmxhold.Protocol
 	// original is the pty as it was before the fit, read only when nothing else already knows it:
 	// a live hold on this daemon or the record of one takes precedence, because a pty under a hold
 	// reports the hold. Nil when the read failed or was not safe; readErr says why.
@@ -155,6 +159,10 @@ func (h *Handler) planHeight(ctx context.Context, req Request, previous *resize.
 		return plan
 	}
 	plan.entry, plan.socketPath = entry, filepath.Join(inv.SocketDir, entry.Daemon)
+	if plan.proto, err = h.protocolOf(ctx, entry, plan.socketPath); err != nil {
+		plan.reason = fmt.Sprintf("the daemon did not say which format it reads (%v)", err)
+		return plan
+	}
 	// Every put-back still owed is tried before this press claims anything - on this daemon and on
 	// every other, because a debt on another pane is no less a debt for the phone having moved on.
 	if h.retryPendingHeights(ctx) {
@@ -177,6 +185,25 @@ func (h *Handler) planHeight(ctx context.Context, req Request, previous *resize.
 	}
 	plan.original = &zmxhold.Size{Rows: read.Rows, Cols: read.Cols}
 	return plan
+}
+
+// protocolOf is the wire format entry's daemon reads. One on agterm's current zmx speaks 1.x; an
+// outdated one may speak either, so it is asked, once in its life: an old daemon answers only the
+// second question, a second after the first.
+func (h *Handler) protocolOf(ctx context.Context, entry agterm.ZmxEntry, socketPath string) (zmxhold.Protocol, error) {
+	if !entry.Outdated {
+		return zmxhold.ProtocolV1, nil
+	}
+	// The shell's pid with the name: a pane restarted under the same name is another daemon.
+	life := fmt.Sprintf("%s/%d", entry.Daemon, entry.LeaderPID)
+	if known, ok := h.height.protocols.Load(life); ok {
+		return known.(zmxhold.Protocol), nil
+	}
+	proto, err := h.detectProtocol(ctx, socketPath)
+	if err == nil {
+		h.height.protocols.Store(life, proto)
+	}
+	return proto, err
 }
 
 // originalKnown says whether something already records this daemon's pty as it was before any
@@ -281,7 +308,7 @@ func (h *Handler) holdHeight(ctx context.Context, req Request, columns int, prev
 	// uses to put the pty back; written after the claim it would protect only the path that was
 	// never at risk. resize.To makes the same argument for the window's restore point, and the
 	// height is held to it too. Cleared again below if the claim does not happen.
-	h.recordHeight(req, entry, socketPath, size, original)
+	h.recordHeight(req, plan, size, original)
 	h.saveStore()
 
 	if h.height.held != nil {
@@ -320,7 +347,7 @@ func (h *Handler) holdHeight(ctx context.Context, req Request, columns int, prev
 	if view != nil {
 		view.underFit = true
 	}
-	hold, err := h.openHold(ctx, socketPath, zmxhold.Protocol(entry.ZmxProtocol()), size)
+	hold, err := h.openHold(ctx, socketPath, plan.proto, size)
 	if err != nil {
 		if view != nil {
 			view.end()
@@ -334,13 +361,13 @@ func (h *Handler) holdHeight(ctx context.Context, req Request, columns int, prev
 		// that never moved is harmless, since Restore's Init applies only when nobody leads and
 		// states the size the pty already has.
 		h.park(&resize.HeightRestore{Daemon: entry.Daemon, SocketPath: socketPath,
-			ZmxProtocol: entry.ZmxProtocol(), Rows: original.Rows, Cols: columns}, "the daemon would not take the hold")
+			ZmxProtocol: uint8(plan.proto), Rows: original.Rows, Cols: columns}, "the daemon would not take the hold")
 		clearHeight(h.store.Active)
 		h.saveStore()
 		return 0
 	}
 	h.height.held = &heightHold{hold: hold, daemon: entry.Daemon, socketPath: socketPath,
-		proto: zmxhold.Protocol(entry.ZmxProtocol()), original: original}
+		proto: plan.proto, original: original}
 	// Just claimed, so the first check is due one interval from now, not on the next poll.
 	h.height.checkAfter = h.now().Add(holdCheckEvery)
 	h.height.claims.Add(1)
@@ -409,7 +436,7 @@ func (h *Handler) retryPendingHeights(ctx context.Context) bool {
 
 // recordHeight writes the hold into the fit in force, so every reply can say it and a restart can
 // undo it. The caller saves the store; this only sets the fields.
-func (h *Handler) recordHeight(req Request, entry agterm.ZmxEntry, socketPath string, size, original zmxhold.Size) {
+func (h *Handler) recordHeight(req Request, plan *tallPlan, size, original zmxhold.Size) {
 	if h.store == nil || h.store.Active == nil {
 		return
 	}
@@ -418,7 +445,7 @@ func (h *Handler) recordHeight(req Request, entry agterm.ZmxEntry, socketPath st
 	if a.Pane == "" {
 		a.Pane = string(agterm.PaneLeft)
 	}
-	a.Daemon, a.SocketPath, a.ZmxProtocol = entry.Daemon, socketPath, entry.ZmxProtocol()
+	a.Daemon, a.SocketPath, a.ZmxProtocol = plan.entry.Daemon, plan.socketPath, uint8(plan.proto)
 	a.OriginalRows, a.OriginalCols = original.Rows, original.Cols
 }
 

@@ -161,3 +161,16 @@ func TestAManagedHoldThatWasNotGivenTheLeadIsAnError(t *testing.T) {
 		t.Fatal("a follower was reported as leading")
 	}
 }
+
+func TestDetectReadsTheFormatFromTheDaemonItself(t *testing.T) {
+	for _, want := range []Protocol{ProtocolLegacy, ProtocolV1} {
+		d := zmxholdtest.StartProto(t, byte(want))
+		got, err := Detect(context.Background(), d.Path)
+		if err != nil || got != want {
+			t.Errorf("Detect = %v, %v; want %v", got, err, want)
+		}
+		if frames := d.Frames(); len(frames) != 0 {
+			t.Errorf("the probe sent more than its question: %+v", frames)
+		}
+	}
+}

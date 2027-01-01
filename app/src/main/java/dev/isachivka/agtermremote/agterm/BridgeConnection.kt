@@ -689,7 +689,8 @@ class BridgeConnection private constructor(
          * certificate, so no test and no caller can reach this class with a weaker trust decision
          * than the real one.
          */
-        internal fun ofStreams(input: InputStream, output: OutputStream) = of(null, input, output)
+        internal fun ofStreams(input: InputStream, output: OutputStream, transport: AutoCloseable? = null) =
+            of(transport, input, output)
 
         private fun ConnectionProfile.bridgeCertificate(): X509Certificate =
             CertificateFactory.getInstance("X.509")

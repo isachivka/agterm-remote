@@ -1,5 +1,6 @@
 package dev.isachivka.agtermremote.agterm
 
+import dev.isachivka.agtermremote.pairing.ConnectionProfile
 import dev.isachivka.agtermremote.pairing.StreamKind
 import dev.isachivka.agtermremote.wire.WireFailure
 import dev.isachivka.agtermremote.wire.WireException
@@ -11,6 +12,25 @@ import androidx.lifecycle.viewModelScope
 import dev.isachivka.agtermremote.pairing.PairedLaptop
 import dev.isachivka.agtermremote.pairing.PhoneIdentity
 import dev.isachivka.agtermremote.settings.StyledScreenStore
+
+/** Opens a connection to the laptop in [store], or returns null when there is none. */
+internal fun connectToPaired(
+    store: PairedLaptop,
+    open: (ConnectionProfile) -> BridgeConnection,
+): BridgeConnection? = store.read()?.let { profile ->
+    try {
+        open(profile)
+    } catch (e: WireException) {
+        // The thing in front of the Mac changed what it speaks since pairing. The other dress is tried
+        // once and, if it answers, remembered - the same rule enrolment applied on the first day, with
+        // the certificate untouched.
+        if (e.failure != WireFailure.NotTls) throw e
+        val other = profile.copy(
+            kind = if (profile.kind == StreamKind.DirectTls) StreamKind.DirectTcp else StreamKind.DirectTls,
+        )
+        open(other).also { store.setKind(profile, other.kind) }
+    }
+}
 
 /**
  * Holds the connection and the reading position across configuration change.
@@ -42,8 +62,7 @@ import dev.isachivka.agtermremote.settings.StyledScreenStore
  * survive being killed in a pocket, and an offset into a buffer that has since changed would restore
  * them somewhere plausible and wrong.
  *
- * Two things are READ from disk here: [laptopAddress], out of the pairing this phone already stores,
- * and the collapsed set. Both here rather than during composition, so neither is a file read per
+ * The collapsed set is READ from disk here rather than during composition, so it is not a file read per
  * frame.
  *
  * ### No Activity is held, and now nothing wants one
@@ -65,21 +84,7 @@ class AgtermViewModel(context: Context) : ViewModel() {
 
     val sessions = AgtermSessions(
         connect = {
-            val store = PairedLaptop(appContext)
-            store.read()?.let { profile ->
-                try {
-                    BridgeConnection.open(profile, PhoneIdentity.keyManager())
-                } catch (e: WireException) {
-                    // The thing in front of the Mac changed what it speaks since pairing. The other
-                    // dress is tried once and, if it answers, remembered - the same rule enrolment
-                    // applied on the first day, with the certificate untouched.
-                    if (e.failure != WireFailure.NotTls) throw e
-                    val other = profile.copy(
-                        kind = if (profile.kind == StreamKind.DirectTls) StreamKind.DirectTcp else StreamKind.DirectTls,
-                    )
-                    BridgeConnection.open(other, PhoneIdentity.keyManager()).also { store.write(other) }
-                }
-            }
+            connectToPaired(PairedLaptop(appContext)) { BridgeConnection.open(it, PhoneIdentity.keyManager()) }
         },
         keyState = { PhoneIdentity.signingState() },
         scope = viewModelScope,
@@ -157,31 +162,20 @@ class AgtermViewModel(context: Context) : ViewModel() {
     /**
      * Seeded from disk at construction, which is what makes the list come back folded.
      *
-     * Reading here rather than in a composable for the same reason [laptopAddress] does: it touches
-     * disk, and a value fetched during composition is a file read on every frame.
-     */
-    private val closedState = mutableStateOf(collapsed.read())
-
-    /**
-     * The address this phone dials, for the connection row.
-     *
-     * **Read once, and it is not the laptop's name** — the pairing payload has no name in it. Read
-     * here rather than in the composable because it touches disk, and a value fetched during
+     * Reading here rather than in a composable because it touches disk, and a value fetched during
      * composition is a file read on every frame.
      */
-    val laptopAddress: String = PairedLaptop(appContext).read()?.host.orEmpty()
+    private val closedState = mutableStateOf(collapsed.read())
 
     val terminalHorizontal = ScrollState(0)
 
     /**
-     * Releases the connection when the screen is genuinely finished with.
-     *
-     * Called by the composable rather than only from [onCleared], because leaving the Terminal screen
-     * inside a surviving activity should still drop the connection — an open mTLS session to the
-     * owner's laptop is not a thing to keep alive on the chance they come back.
+     * The laptop, its address or its absence was just stored: the connection to the old one goes, and a
+     * new one is tried. Through Disconnected, so that the old list never stands beside the new address.
      */
-    fun release() {
-        sessions.release()
+    fun pairingChanged() {
+        sessions.disconnect()
+        sessions.refresh()
     }
 
     override fun onCleared() {

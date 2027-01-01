@@ -11,6 +11,9 @@ mac/.build/
 dist/
 .superpowers/
 
+# Local note with the link to the private design canvas
+/DESIGN.md
+
 # revmux review archive: every agent's verbatim stream, per round. The profile beside it IS tracked.
 .revmux/tasks/
 

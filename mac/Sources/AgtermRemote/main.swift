@@ -142,6 +142,8 @@ final class MenuBarApp: NSObject, NSApplicationDelegate {
         // Before the first check there is nothing to claim, and `notChecked` is a state with its own
         // glyph rather than an optimistic default.
         apply(.notChecked, to: item)
+        // macOS remembers a hidden icon across launches, and it was hidden if the last run was in the panel.
+        item.isVisible = true
         self.item = item
         if CommandLine.arguments.contains("--start-voice") { voice.start() }
         // **The main menu, which is how macOS delivers ⌘V.**
@@ -161,6 +163,7 @@ final class MenuBarApp: NSObject, NSApplicationDelegate {
         // is already stored, and again above when the bridge has answered — the alternative is a
         // menu bar with nothing in it until a socket replies.
         rebuildMenu()
+        startNotchCard()
         watchForTermination()
         // **The one window that opens without being asked for**, and only while the three things do
         // not all hold. A person who has finished setting up never sees it again; a person who has
@@ -179,6 +182,47 @@ final class MenuBarApp: NSObject, NSApplicationDelegate {
         // and the next save - the act by which the owner does something about it - tries again.
         _ = runTheBridge()
     }
+
+    /// This app as a line in the Notch Limits panel. While the panel shows it there is no menu-bar icon;
+    /// without the panel, or when the panel refuses the card, the icon and its menu are as they were.
+    private var notch: NotchCard?
+
+    private func startNotchCard() {
+        voice.onChange = { [weak self] in self?.notch?.update() }
+        notch = NotchCard(
+            card: { [weak self] in self?.notchCard ?? [:] },
+            onAction: { [weak self] item, _ in
+                // Off the main queue's block: an alert opened from inside one would stop the card's updates.
+                RunLoop.main.perform { MainActor.assumeIsolated { self?.pressed(item) } }
+            },
+            onEmbedded: { [weak self] embedded in
+                self?.item?.isVisible = !embedded
+                self?.voice.keepCatalogue(embedded)
+            })
+    }
+
+    private var notchCard: [String: Any] {
+        RemoteCard(
+            paired: pairedPhones, address: (try? AddressPreference.read().get())?.displayed,
+            proven: AddressPreference.provenAt(), launchesAtLogin: launchesAtLogin,
+            bridge: bridge?.state ?? .stopped, failure: failure, agtermIsRunning: AgtermPresence.isRunning(),
+            voice: voice.card, implemented: implemented,
+        ).json
+    }
+
+    private func pressed(_ item: String) {
+        switch RemoteCard.press(item) {
+        case .toggleMic: voice.toggle()
+        case .session(let id): voice.choose(session: id)
+        case .menu(let action):
+            if let selector = selector(for: action) { perform(selector) }
+        case nil: break
+        }
+    }
+
+    /// The system's answer at the last rebuild. The card is drawn every two seconds, and asking is a call
+    /// to another process.
+    private var launchesAtLogin = false
 
     /// **Bring the bridge up, or put it down and up again when it is already up.**
     ///
@@ -835,16 +879,18 @@ final class MenuBarApp: NSObject, NSApplicationDelegate {
         // lost a case. Two of the five now change what is pressable: `.starting` is the window
         // between spawning a child and that child announcing a bound listener, and `.stopping` is
         // the kill on its way.
+        launchesAtLogin = loginItem.status() == .registered
         item?.menu = menu(
             paired: pairedPhones,
             hasAddress: AddressPreference.read().isSuccess,
-            launchesAtLogin: loginItem.status() == .registered,
+            launchesAtLogin: launchesAtLogin,
             bridge: bridge?.state ?? .stopped,
         )
         // **Assigned every time, never only when there is something to say.** The rule and the reason
         // are in `BridgeReport.tooltip`, where a test can ask them a question — this used to be an
         // `if let` here, which can set a tooltip and has no way to take one back.
         item?.button?.toolTip = BridgeReport.tooltip(for: bridge?.state ?? .stopped, failure: failure)
+        notch?.update()
     }
 
     /// Says something, always. An alert rather than a notification: this app has no notification
