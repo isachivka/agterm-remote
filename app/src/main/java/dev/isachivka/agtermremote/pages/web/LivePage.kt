@@ -327,6 +327,11 @@ class LivePage(
             if (home != null && isWeb && (!request.isForMainFrame || allowed(u.toString()))) return false
             // asked only after a tap: a script could show the dialog without end
             if (isWeb && (request.hasGesture() || request.isRedirect)) outside = u
+            // A link's page may hand over to another app, such as a sign-in confirmed there; the others show files.
+            if (home != null && request.isForMainFrame && PageRules.opensApp(u.scheme)) {
+                if (request.hasGesture()) outside = u
+                return true
+            }
             if (request.isForMainFrame && home != null) refuse(u.toString())
             return true
         }

@@ -58,6 +58,8 @@ On the phone a page is drawn by the system's WebView, and what it may do there d
 - Markdown, text and pictures load nothing from a network. Their contents never become markup or script.
 - No page can read the phone's files, choose a file, or use the camera, the microphone or the location.
 - A link that leads out of a page opens in the browser, after a question.
+- A web page's link for another app, such as `tg:`, opens there only after the owner taps it and answers a question. Links to
+  this phone's files and `intent:` links never open.
 - Cookies and stored data belong to one page and are erased with it, or when the next page is opened if the app
   was killed meanwhile. Pages opened with `--persistent` share a store that stays until the app's data is cleared.
   This takes an Android System WebView with profiles; an older one has one store, erased with every page.

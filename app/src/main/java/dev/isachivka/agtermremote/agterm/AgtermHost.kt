@@ -160,6 +160,7 @@ fun AgtermHost(
             },
             onAgain = { visits.again() },
             modifier = modifier,
+            onApp = visits::sentAway,
         )
         return
     }

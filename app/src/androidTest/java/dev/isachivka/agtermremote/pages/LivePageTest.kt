@@ -1,14 +1,21 @@
 package dev.isachivka.agtermremote.pages
 
+import android.content.ActivityNotFoundException
+import android.content.ContextWrapper
+import android.content.Intent
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onChildAt
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.isachivka.agtermremote.R
 import dev.isachivka.agtermremote.pages.review.PageColors
 import dev.isachivka.agtermremote.pages.review.PageServeClient
 import dev.isachivka.agtermremote.pages.review.WebLoad
@@ -81,6 +88,13 @@ class LivePageTest {
 
     private fun LivePage.waitFor(code: String) = until("$code; last: ${loads.lastOrNull()}") { js(code) == "true" }
 
+    /** A real touch, which a script's click() is not. */
+    private fun LivePage.tap(selector: String) {
+        val (x, y) = js("(() => { const r = document.querySelector('$selector').getBoundingClientRect(); return (r.x + r.width / 2) * devicePixelRatio + ' ' + (r.y + r.height / 2) * devicePixelRatio })()")
+            .trim('"').split(' ').map { it.toFloat() }
+        compose.onNodeWithTag(TAG_PAGE_WEB).performTouchInput { click(Offset(x, y)) }
+    }
+
     private fun log(what: String) { android.util.Log.i("LivePageTest", what) }
 
     private fun until(what: String, check: () -> Boolean) {
@@ -141,14 +155,63 @@ class LivePageTest {
         page.js("location.href = 'https://' + location.host + '/etc/c.md'")
         compose.setContent { AppTheme { PageWeb(page, colors) } }
         until("the page to be laid out") { page.js("innerWidth > 0 && document.querySelector('a').getBoundingClientRect().width > 0") == "true" }
-        // a real touch: the WebView does not go back to a page that was left without one
-        val (x, y) = page.js("(() => { const r = document.querySelector('a[href=\"b.md\"]').getBoundingClientRect(); return (r.x + r.width / 2) * devicePixelRatio + ' ' + (r.y + r.height / 2) * devicePixelRatio })()")
-            .trim('"').split(' ').map { it.toFloat() }
-        compose.onNodeWithTag(TAG_PAGE_WEB).performTouchInput { click(Offset(x, y)) }
+        // the WebView does not go back to a page that was left without a touch
+        page.tap("a[href=\"b.md\"]")
         page.waitFor("document.querySelector('h1')?.textContent === 'Two'")
         compose.waitUntil(15_000) { page.canBack }
         compose.onNodeWithTag(TAG_PAGE_NAV).onChildAt(0).performClick()
         page.waitFor("document.querySelector('h1')?.textContent === 'One'")
+    }
+
+    @Test
+    fun aLinkForAnotherAppOpensItAfterATapAndAQuestion() {
+        val html = """<title>Site</title><style>button{display:block;width:200px;height:60px}</style>
+            <button id="tg" onclick="location = 'tg://resolve?domain=x'">a</button><button id="own" onclick="location = 'intent://x#Intent;scheme=tg;end'">b</button>"""
+        ServerSocket(0, 10, InetAddress.getByName("127.0.0.1")).use { door ->
+            thread(isDaemon = true) {
+                while (true) (runCatching { door.accept() }.getOrNull() ?: break).let { socket -> thread(isDaemon = true) { runCatching { socket.use { s ->
+                    s.getInputStream().bufferedReader().lineSequence().takeWhile { it.isNotEmpty() }.toList()
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${html.length}\r\nConnection: close\r\n\r\n$html".toByteArray())
+                } } } }
+            }
+            val page = open(PageSpec(PageSource.Url("http://127.0.0.1:${door.localPort}/"), javascript = true))
+            page.waitFor("document.title === 'Site'")
+            val opened = CopyOnWriteArrayList<Intent>()
+            var installed = true
+            var away = 0
+            compose.setContent {
+                val here = LocalContext.current
+                val context = object : ContextWrapper(here) {
+                    override fun startActivity(intent: Intent) { if (installed) opened += intent else throw ActivityNotFoundException() }
+                }
+                CompositionLocalProvider(LocalContext provides context) { AppTheme { PageWeb(page, colors, onApp = { away++ }) } }
+            }
+            until("the page to be laid out") { page.js("innerWidth > 0 && document.getElementById('tg').getBoundingClientRect().width > 0") == "true" }
+
+            page.js("location = 'tg://resolve?domain=x'")
+            Thread.sleep(1_000)
+            assertEquals("a script alone asks nothing", null, page.outside)
+            page.tap("#own")
+            Thread.sleep(1_000)
+            assertEquals("an intent: link names an app's insides", null, page.outside)
+
+            page.tap("#tg")
+            until("the question") { page.outside != null }
+            assertTrue("nothing opens before the answer", opened.isEmpty())
+            compose.onNodeWithText(instrumentation.targetContext.getString(R.string.page_open)).performClick()
+            compose.waitUntil(5_000) { away == 1 }
+            assertEquals("tg://resolve?domain=x", opened.single().dataString)
+            assertTrue(opened.single().hasCategory(Intent.CATEGORY_BROWSABLE))
+            assertEquals("the page waits where it was", "\"Site\"", page.js("document.title"))
+            assertEquals(null, page.error)
+
+            installed = false
+            page.tap("#tg")
+            until("the question again") { page.outside != null }
+            compose.onNodeWithText(instrumentation.targetContext.getString(R.string.page_open)).performClick()
+            compose.waitUntil(5_000) { page.outside == null }
+            assertEquals("no app took the link, so the owner is still here", 1, away)
+        }
     }
 
     @Test

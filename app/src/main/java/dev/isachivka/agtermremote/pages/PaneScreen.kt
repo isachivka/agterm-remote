@@ -48,7 +48,7 @@ import dev.isachivka.agtermremote.pages.web.PageWeb
  * on the Mac may be waiting for the answer.
  */
 @Composable
-fun PaneScreen(visit: PaneVisit, live: LivePages, onClose: () -> Unit, onAgain: () -> Unit, modifier: Modifier = Modifier) {
+fun PaneScreen(visit: PaneVisit, live: LivePages, onClose: () -> Unit, onAgain: () -> Unit, modifier: Modifier = Modifier, onApp: () -> Unit = {}) {
     val state by visit.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var screen by remember(visit) { mutableStateOf<ReviewScreen?>(null) }
@@ -124,7 +124,7 @@ fun PaneScreen(visit: PaneVisit, live: LivePages, onClose: () -> Unit, onAgain: 
                     modifier = Modifier.weight(1f),
                 )
             }
-            page != null && web != null -> key(web) { PageWeb(web, colors, Modifier.weight(1f)) }
+            page != null && web != null -> key(web) { PageWeb(web, colors, Modifier.weight(1f), onApp) }
             page != null -> Centred(R.string.pane_cannot_draw)
             state.pages.isNotEmpty() -> Centred(R.string.pane_hidden) {
                 Button(onClick = { visit.show(state.pages.last().offered) }, Modifier.padding(top = 16.dp)) {

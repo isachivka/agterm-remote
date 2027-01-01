@@ -4,6 +4,7 @@ package dev.isachivka.agtermremote.pages.review
 import android.content.Intent
 import android.net.Uri
 import android.webkit.WebResourceResponse
+import android.widget.Toast
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -14,6 +15,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import dev.isachivka.agtermremote.R
+import dev.isachivka.agtermremote.pages.web.PageRules
 import java.io.ByteArrayInputStream
 
 /** A page's colours: those of the app's theme. */
@@ -48,13 +50,22 @@ fun pageColors(own: String? = null): PageColors {
     return PageColors(background, MaterialTheme.colorScheme.onBackground.hex(), PageTheme.isDark(background))
 }
 
-/** A link from a page goes to the browser only with the owner's consent. */
+/** A link from a page goes to the browser or to another app only with the owner's consent. [onApp]: it went to an app. */
 @Composable
-internal fun OutsideLink(link: Uri, onDone: () -> Unit) {
+internal fun OutsideLink(link: Uri, onApp: () -> Unit = {}, onDone: () -> Unit) {
     val ctx = LocalContext.current
+    val app = PageRules.opensApp(link.scheme)
+    val open = {
+        onDone()
+        // BROWSABLE: only what an app offers to web pages
+        val intent = Intent(Intent.ACTION_VIEW, link).apply { if (app) addCategory(Intent.CATEGORY_BROWSABLE) }
+        val opened = runCatching { ctx.startActivity(intent) }.isSuccess
+        if (app && opened) onApp()
+        if (app && !opened) Toast.makeText(ctx, R.string.page_no_app, Toast.LENGTH_LONG).show()
+    }
     AlertDialog(onDismissRequest = onDone,
-        title = { Text(stringResource(R.string.page_open_browser)) }, text = { Text(link.toString()) },
-        confirmButton = { TextButton(onClick = { onDone(); runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, link)) } }) { Text(stringResource(R.string.page_open)) } },
+        title = { Text(stringResource(if (app) R.string.page_open_app else R.string.page_open_browser)) }, text = { Text(link.toString()) },
+        confirmButton = { TextButton(onClick = open) { Text(stringResource(R.string.page_open)) } },
         dismissButton = { TextButton(onClick = onDone) { Text(stringResource(android.R.string.cancel)) } })
 }
 

@@ -470,6 +470,8 @@
     <string name="page_leads_away">This address leads to another site. Open that site in the browser, or close the page here and open it on your Mac.</string>
     <string name="page_unread">Your Mac did not hand the file over: it was moved or is outside the page\'s folder. Close the page here and check the file on your Mac.</string>
     <string name="page_open_browser">Open this link in the browser?</string>
+    <string name="page_open_app">Open this link in another app?</string>
+    <string name="page_no_app">No app on this phone opens this link</string>
     <string name="page_open">Open</string>
 
     <!-- A pane of the Mac while it is on this phone. Returning it ends nothing: what is open goes on there. -->

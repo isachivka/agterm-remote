@@ -81,7 +81,7 @@ be taken by applying the upstream difference.
 - Changed: comments rewritten in English; the web view belongs to the visit and not to the screen, so it survives a
   rotation; PDF, a text's search and log, `localhost` pages and offline documents are left out; the history buttons are
   a row under the page; the site in the bar is the one on the screen even after a refused navigation; without WebView
-  profiles all cookies are erased with the page.
+  profiles all cookies are erased with the page; a tapped link for another app is offered to that app.
 
 ## agterm
 
