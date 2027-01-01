@@ -23,6 +23,28 @@ class PageSpecTest {
     }
 
     @Test
+    fun `a page that lives on the Mac itself comes through the bridge, and only a plain one`() {
+        fun source(url: String) = spec("""{"source":{"forwarded":{"_0":"$url"}}}""")
+        for (url in listOf("http://127.0.0.1:7420/", "http://localhost:3000/a?b", "http://LOCALHOST", "http://[::1]:8080/")) {
+            assertEquals(PageSource.Forwarded(url), source(url).source)
+            assertFalse(source(url).usesChannel)
+        }
+        for (url in listOf("https://127.0.0.1:7420/", "https://localhost/", "http://app.localhost:3000/", "http://a.example/", "http://127.0.0.1@a.example/", "")) {
+            assertEquals(url, PageSource.Other("forwarded"), source(url).source)
+        }
+    }
+
+    @Test
+    fun `another port of the phone is told from the page's own and from the rest of the world`() {
+        for (url in listOf("http://127.0.0.1:8080/", "http://localhost/", "https://x.localhost:1/", "http://127.9.9.${9}/", "http://[::1]:9/", "http://0.0.0.0:9/", "ws://127.0.0.1:1/")) {
+            assertTrue(url, PageRules.onThisPhone(url))
+        }
+        for (url in listOf("https://a.example/", "http://127.example/", "http://localhost.example/", "http://192.0.2.1/", "data:text/plain,a")) {
+            assertFalse(url, PageRules.onThisPhone(url))
+        }
+    }
+
+    @Test
     fun `what is not said is off`() {
         val s = spec("""{"source":{"file":{"path":"/a.html"}},"backgroundColor":"red;}","markdownLinks":{"root":"relative"}}""")
         assertFalse(s.javascript || s.navigation || s.browse || s.persistent)

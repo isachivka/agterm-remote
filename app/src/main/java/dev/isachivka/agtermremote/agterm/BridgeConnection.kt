@@ -1,5 +1,7 @@
 package dev.isachivka.agtermremote.agterm
 
+import dev.isachivka.agtermremote.pages.OfferedPage
+import dev.isachivka.agtermremote.pages.PageSocket
 import dev.isachivka.agtermremote.pages.PageStream
 import dev.isachivka.agtermremote.pairing.ConnectionProfile
 import dev.isachivka.agtermremote.wire.TlsDriver
@@ -10,6 +12,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
@@ -36,9 +39,11 @@ import javax.net.ssl.KeyManager
  */
 class BridgeConnection private constructor(
     private val transport: AutoCloseable?,
-    private val reader: BufferedReader,
+    private val input: InputStream,
     private val writer: OutputStream,
 ) : AutoCloseable {
+
+    private val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8))
 
     /**
      * The sessions on the laptop.
@@ -90,7 +95,7 @@ class BridgeConnection private constructor(
         val spaces = reply.optJSONArray("workspaces")?.let { array ->
             (0 until array.length()).mapNotNull { i ->
                 array.optJSONObject(i)?.let {
-                    BridgeWorkspace(id = it.optString("id"), name = it.optString("name"))
+                    BridgeWorkspace(id = it.optString("id"), name = it.optString("name"), root = it.optBoolean("root"))
                 }
             }
         }
@@ -119,6 +124,39 @@ class BridgeConnection private constructor(
                 .put("kinds", JSONArray(PageStream.KINDS)),
         )
         return PageStream(reader, writer, this)
+    }
+
+    /**
+     * Connects [page], which the Mac serves on its own loopback, to its server. The bridge knows the address, and this
+     * phone names only a page it has open.
+     *
+     * For a fresh connection: after the answer it is the page's alone, and may say nothing for as long as it likes.
+     */
+    fun connectPage(sessionId: String, pane: Pane, page: OfferedPage): PageSocket {
+        // the answer is read past [reader], which would take the page's first bytes along with it
+        exchange(
+            JSONObject()
+                .put("verb", "page.connect")
+                .put("session", sessionId)
+                .put("pane", pane.wire)
+                .put("page", page.id)
+                .put("offer", page.offer),
+        ) { input.line() }
+        (transport as? WebSocketStream)?.quietSeconds = null
+        return object : PageSocket {
+            override val input = this@BridgeConnection.input
+            override val output = writer
+            override fun close() = this@BridgeConnection.close()
+        }
+    }
+
+    private fun InputStream.line(): String? {
+        val read = ByteArrayOutputStream()
+        while (true) when (val byte = read()) {
+            -1 -> return null
+            '\n'.code -> return read.toString(Charsets.UTF_8)
+            else -> read.write(byte)
+        }
     }
 
     /**
@@ -583,14 +621,14 @@ class BridgeConnection private constructor(
         return VoiceClip(r.getString("clip"), android.util.Base64.decode(r.optString("audio"), android.util.Base64.DEFAULT))
     }
 
-    private fun exchange(request: JSONObject): JSONObject {
+    private fun exchange(request: JSONObject, answer: () -> String? = reader::readLine): JSONObject {
         // **One request and its reply, never interleaved with another.** The poll, a keystroke and
         // the limits card can each be on the wire from a different coroutine; without this, two
         // writes go out back to back and each caller reads the OTHER one's reply.
         val line = synchronized(this) {
             writer.write((request.toString() + "\n").toByteArray(Charsets.UTF_8))
             writer.flush()
-            reader.readLine()
+            answer()
         } ?: throw WireException(WireFailure.CannotReach)
         val reply = try {
             JSONObject(line)
@@ -681,7 +719,7 @@ class BridgeConnection private constructor(
         }
 
         private fun of(transport: AutoCloseable?, input: InputStream, output: OutputStream) =
-            BridgeConnection(transport, BufferedReader(InputStreamReader(input, Charsets.UTF_8)), output)
+            BridgeConnection(transport, input, output)
 
         /**
          * The seam the tests use: the two verbs over any pair of streams.

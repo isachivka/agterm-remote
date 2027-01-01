@@ -8,6 +8,9 @@ import java.net.IDN
 sealed interface PageSource {
     data class Url(val url: String) : PageSource
 
+    /** An address on the Mac's own loopback, which this phone reaches through the bridge. */
+    data class Forwarded(val url: String) : PageSource
+
     /** An HTML file, with whatever agterm lets it read beside it. */
     data class File(val path: String) : PageSource
     data class Markdown(val path: String) : PageSource
@@ -26,6 +29,7 @@ sealed interface PageSource {
             val path = b.optString("path")
             return when {
                 kind == "url" && b.optString("_0").isNotEmpty() -> Url(b.optString("_0"))
+                kind == "forwarded" && PageRules.onTheMac(b.optString("_0")) -> Forwarded(b.optString("_0"))
                 path.isEmpty() -> Other(kind)
                 kind == "file" -> File(path)
                 kind == "markdown" -> Markdown(path)
@@ -51,7 +55,7 @@ data class PageSpec(
     val linksRoot: String? = null,
 ) {
     /** The WebView loads a link itself; everything else comes over the page's channel. */
-    val usesChannel get() = source !is PageSource.Url && source !is PageSource.Other
+    val usesChannel get() = source !is PageSource.Url && source !is PageSource.Forwarded && source !is PageSource.Other
 
     companion object {
         fun of(body: JSONObject) = PageSpec(
@@ -88,6 +92,19 @@ object PageRules {
         val home = parts(first) ?: return false
         return to == home || (home.first == "http" && to.first == "https" && to.second == home.second && home.third == 80 && to.third == 443)
     }
+
+    /** A page the bridge can connect: plain http on the loopback of the machine that opened it. */
+    fun onTheMac(url: String): Boolean = parts(url)?.let { (scheme, host) -> scheme == "http" && host in setOf("127.0.0.1", "localhost", "[::1]") } == true
+
+    /** Whether a request would reach some port of the phone itself. */
+    fun onThisPhone(url: String): Boolean {
+        // a WebSocket goes where http does, and the WebView has already written out a name such as 127.1
+        val host = parts(url.replaceFirst(SOCKET, "http"))?.second?.removeSuffix(".") ?: return false
+        return host == "localhost" || host.endsWith(".localhost") || LOOPBACK.matches(host)
+    }
+
+    private val SOCKET = Regex("^ws", RegexOption.IGNORE_CASE)
+    private val LOOPBACK = Regex("""127(\.\d{1,3}){3}|0\.0\.0\.0|\[::1?]|\[::ffff:(7f[0-9a-f]{2}|0):[0-9a-f]{1,4}]""")
 
     private fun parts(url: String): Triple<String, String, Int>? {
         // not java.net.URI: it finds no host in names a WebView opens, such as `my_host`

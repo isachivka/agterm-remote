@@ -4,7 +4,9 @@
     <!--
       The only thing this app does over the network: reach the laptop the owner paired it with, at the
       address that arrived in the pairing code. The one exception is a web page the owner opens from
-      that laptop: a link, or an HTML file that refers to other servers, is loaded by the WebView. There
+      that laptop: a link, or an HTML file that refers to other servers, is loaded by the WebView. A page
+      the laptop serves on its own loopback comes through the bridge, by a port that this app opens on
+      the phone's loopback while the page is on it. There
       is no analytics endpoint, no crash reporter, no update check and no server of this project's own.
 
       The outer hop may be cleartext and the inner one is pinned mTLS to the bridge inside it. That

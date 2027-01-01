@@ -76,6 +76,10 @@ type Request struct {
 	Key string `json:"key,omitempty"`
 	// Kinds is what the phone's build can draw, for VerbPageView. See pages.View.
 	Kinds []string `json:"kinds,omitempty"`
+	// Page and Offer name a page this phone has open, for VerbPageConnect, as agterm offered it. The
+	// address behind it is never the phone's to send.
+	Page  string `json:"page,omitempty"`
+	Offer int    `json:"offer,omitempty"`
 	// Name is the file's basename, for VerbFile. Checked by internal/dropoff, which refuses anything
 	// that could be a path rather than repairing it. **The caller never sends a path.**
 	Name string `json:"name,omitempty"`
@@ -300,6 +304,8 @@ type Workspace struct {
 	// Name may be empty. A workspace with no name is still a workspace with an identity, and the phone
 	// writes its own visible label for that case rather than the bridge inventing one.
 	Name string `json:"name"`
+	// Root marks agterm's top-level sessions, which the Mac shows first and under no heading.
+	Root bool `json:"root,omitempty"`
 }
 
 // Created is the id of a thing a create verb just made.
@@ -798,15 +804,31 @@ func (h *Handler) renameSession(ctx context.Context, req Request) Response {
 	return Response{OK: true}
 }
 
+// asShown puts agterm's top-level sessions where its sidebar draws them: first, though the tree lists
+// them last. With none of them there is nothing on the Mac either, so the empty container is left out.
+func asShown(workspaces []agterm.Workspace) []agterm.Workspace {
+	top, rest := []agterm.Workspace{}, []agterm.Workspace{}
+	for _, ws := range workspaces {
+		switch {
+		case !ws.Root:
+			rest = append(rest, ws)
+		case len(ws.Sessions) > 0:
+			top = append(top, ws)
+		}
+	}
+	return append(top, rest...)
+}
+
 func (h *Handler) sessions(ctx context.Context) Response {
 	tree, err := h.client.Tree(ctx)
 	if err != nil {
 		return fail(describe(err))
 	}
 	out := make([]Session, 0, 16)
-	// Published in agterm's order, and published even when a workspace holds nothing — that empty case
-	// is the entire reason this field exists. See Response.Workspaces.
-	spaces := make([]Workspace, 0, len(tree.Workspaces))
+	// Published in the order the Mac shows, and published even when a workspace holds nothing — that
+	// empty case is the entire reason this field exists. See Response.Workspaces.
+	shown := asShown(tree.Workspaces)
+	spaces := make([]Workspace, 0, len(shown))
 	titles := map[string]string{}
 	for _, ws := range tree.Workspaces {
 		for _, s := range ws.Sessions {
@@ -815,8 +837,8 @@ func (h *Handler) sessions(ctx context.Context) Response {
 			}
 		}
 	}
-	for _, ws := range tree.Workspaces {
-		spaces = append(spaces, Workspace{ID: ws.ID, Name: ws.Name})
+	for _, ws := range shown {
+		spaces = append(spaces, Workspace{ID: ws.ID, Name: ws.Name, Root: ws.Root})
 		for _, s := range ws.Sessions {
 			out = append(out, Session{
 				ID: s.ID,

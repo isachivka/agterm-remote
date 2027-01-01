@@ -97,6 +97,7 @@ type rig struct {
 	lead             *fakeLead
 	reason           chan string
 	refuseServeToken string
+	forwards         *Forwards
 }
 
 const allKinds = `"lead.report","offer.id","asks.only","pending.snapshot","page.request","page.rejected","page.close","page.closed","page.command","page.state","page.review"`
@@ -104,7 +105,7 @@ const allKinds = `"lead.report","offer.id","asks.only","pending.snapshot","page.
 func start(t *testing.T, hello string) *rig {
 	t.Helper()
 	log.SetOutput(io.Discard)
-	r := &rig{serves: make(chan *lines, 4), reason: make(chan string, 1),
+	r := &rig{serves: make(chan *lines, 4), reason: make(chan string, 1), forwards: NewForwards(),
 		lead: &fakeLead{lost: make(chan struct{}), released: make(chan struct{})}}
 	r.fake = agtermtest.Start(t, func(req agtermtest.Request) any {
 		if req.Target == "spent" {
@@ -135,7 +136,7 @@ func start(t *testing.T, hello string) *rig {
 	go func() {
 		defer close(over)
 		r.reason <- View{Client: agterm.New(r.fake.Path), Lead: r.lead, Session: session, PaneID: paneID,
-			Kinds: []string{"page.review", "overlay.request"}}.Run(context.Background(), theirs)
+			Kinds: []string{"page.review", "page.forward", "overlay.request"}, Forwards: r.forwards}.Run(context.Background(), theirs)
 	}()
 	select {
 	case r.present = <-presents:
@@ -144,7 +145,7 @@ func start(t *testing.T, hello string) *rig {
 	}
 	if f := r.present.next(t); f["kind"] != "hello" {
 		t.Fatalf("the first frame is %v, want hello", f)
-	} else if kinds := toJSON(f["hello"]); !strings.Contains(kinds, "page.review") || strings.Contains(kinds, "overlay.request") {
+	} else if kinds := toJSON(f["hello"]); !strings.Contains(kinds, "page.review") || !strings.Contains(kinds, "page.forward") || strings.Contains(kinds, "overlay.request") {
 		t.Fatalf("hello = %s: a kind outside the closed set must not be declared", kinds)
 	}
 	r.present.send(t, `{"gen":7,"rev":0,"kind":"hello","hello":{"kinds":[`+hello+`]}}`)

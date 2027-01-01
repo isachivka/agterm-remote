@@ -193,7 +193,7 @@ class PageStream internal constructor(
 
     companion object {
         /** What this build can draw. agterm keeps on the Mac what is not named here. */
-        val KINDS = listOf("ask.form", "ask.other", "page.content", "page.review", "page.links")
+        val KINDS = listOf("ask.form", "ask.other", "page.content", "page.review", "page.links", "page.forward")
 
         /** How the bridge begins such a line. One that begins otherwise is read the slower way. */
         private const val SERVED = "{\"type\":\"serve\""

@@ -81,7 +81,7 @@ var required = []string{"lead.report", "offer.id", "asks.only", "pending.snapsho
 // optional is what a phone may add when its build can draw it. Closed, so a phone cannot sign this
 // bridge up for work - a terminal overlay, a pick - that nothing here carries.
 var optional = []string{"ask.form", "ask.other", "page.content", "page.review", "page.document",
-	"page.pdf", "page.text", "page.links", "page.files", "page.expand", "page.table", "page.accept"}
+	"page.pdf", "page.text", "page.links", "page.files", "page.expand", "page.table", "page.accept", "page.forward"}
 
 // fromPhonePage are the page-channel frames a phone may send; fromPhone, the presentation ones.
 var (
@@ -105,6 +105,8 @@ type View struct {
 	PaneID string
 	// Kinds is what the phone can draw. Anything outside the optional set is ignored.
 	Kinds []string
+	// Forwards is how the phone reaches pages that live on this Mac. The view fills it and ends it.
+	Forwards *Forwards
 }
 
 // message is one line between this bridge and the phone, in either direction.
@@ -242,6 +244,7 @@ func (r *relay) drain(ctx context.Context) {
 func (r *relay) shutdown(reason string, written <-chan struct{}) {
 	r.mu.Lock()
 	r.closed = true
+	r.Forwards.close()
 	var channels []*agterm.Stream
 	for c := range r.channels {
 		channels = append(channels, c)
@@ -408,6 +411,7 @@ func (r *relay) offered(body json.RawMessage) bool {
 	_ = json.Unmarshal(page["source"], &source)
 	_, isURL := source["url"]
 	_, isForwarded := source["forwarded"]
+	address, _ := field[string](source["forwarded"], "_0")
 
 	var channel *agterm.Stream
 	if !isURL && !isForwarded {
@@ -435,6 +439,12 @@ func (r *relay) offered(body json.RawMessage) bool {
 	r.mu.Unlock()
 	if old != nil && old.channel != nil {
 		_ = old.channel.Close()
+	}
+	// Before the offer goes out: the phone connects as soon as it has it.
+	if isForwarded {
+		r.Forwards.show(id, offer, address)
+	} else {
+		r.Forwards.hide(id)
 	}
 
 	clean, err := json.Marshal(page)
@@ -485,6 +495,7 @@ func (r *relay) readPage(id string, offer int, channel *agterm.Stream) {
 
 // forget drops a page that is over. Its channel is agterm's to close; see lastWords.
 func (r *relay) forget(id string) {
+	r.Forwards.hide(id)
 	r.mu.Lock()
 	p := r.pages[id]
 	delete(r.pages, id)

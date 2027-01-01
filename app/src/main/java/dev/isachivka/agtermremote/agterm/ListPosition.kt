@@ -56,12 +56,12 @@ object ListPosition {
      *
      * **One place, called by the screen to build the list, by [restore] to find a row in it, and with
      * an empty set to name the listing itself.** A workspace's heading is always present — folding a
-     * group hides its rows, never the group.
+     * group hides its rows, never the group. The top-level sessions have none.
      */
     fun listKeys(groups: List<WorkspaceGroup>, closed: Set<String>): List<String> = buildList {
         for (group in groups) {
-            add(headingKey(group.id))
-            if (group.id in closed) continue
+            if (!group.root) add(headingKey(group.id))
+            if (group.shut(closed)) continue
             for (session in group.sessions) add(session.id)
         }
     }
@@ -133,7 +133,8 @@ object ListPosition {
                 if (anchor.key != deleted.id) return anchor
                 val group = groups.firstOrNull { g -> g.sessions.any { it.id == deleted.id } }
                     ?: return null
-                Anchor(headingKey(group.id), offset = 0)
+                // The top-level sessions are at the top, and have no heading to go to.
+                if (group.root) null else Anchor(headingKey(group.id), offset = 0)
             }
             is RenameTarget.Workspace -> {
                 val group = groups.firstOrNull { it.id == deleted.id } ?: return anchor
@@ -147,7 +148,7 @@ object ListPosition {
     fun fold(anchor: Anchor?, groups: List<WorkspaceGroup>, closed: Set<String>): Anchor? {
         if (anchor == null) return null
         for (group in groups) {
-            if (group.id !in closed) continue
+            if (!group.shut(closed)) continue
             if (group.sessions.any { it.id == anchor.key }) {
                 return Anchor(headingKey(group.id), offset = 0)
             }

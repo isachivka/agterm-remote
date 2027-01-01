@@ -378,6 +378,9 @@ type Workspace struct {
 	Name     string    `json:"name"`
 	Active   bool      `json:"active"`
 	Sessions []Session `json:"sessions"`
+	// Root marks the nameless workspace that holds agterm's top-level sessions. agterm lists it last
+	// and draws its sessions first, with no heading.
+	Root bool `json:"root"`
 }
 
 type Session struct {

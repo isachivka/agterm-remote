@@ -10,7 +10,14 @@ data class WorkspaceGroup(
     val id: String,
     val name: String,
     val sessions: List<BridgeSession>,
-)
+    /** agterm's top-level sessions. They have no heading, so nothing folds them. */
+    val root: Boolean = false,
+) {
+    fun shut(closed: Set<String>): Boolean = !root && id in closed
+}
+
+/** The ids of the groups that can be folded, which is what the control over the list is about. */
+fun List<WorkspaceGroup>.foldable(): List<String> = filterNot { it.root }.map { it.id }
 
 /**
  * Turns the listing into the hierarchy agterm already holds.
@@ -73,6 +80,7 @@ fun groupByWorkspace(
 ): List<WorkspaceGroup> {
     val order = LinkedHashMap<String, MutableList<BridgeSession>>()
     val names = HashMap<String, String>()
+    val root = workspaces.orEmpty().filter { it.root }.map { it.id }.toSet()
 
     // Seeded first, so agterm's order wins and a workspace holding nothing still gets a heading. A
     // session whose workspace is somehow absent from this list still lands below, under its own
@@ -93,6 +101,6 @@ fun groupByWorkspace(
     }
 
     return order.map { (id, grouped) ->
-        WorkspaceGroup(id = id, name = names[id].orEmpty(), sessions = grouped)
+        WorkspaceGroup(id = id, name = names[id].orEmpty(), sessions = grouped, root = id in root)
     }
 }

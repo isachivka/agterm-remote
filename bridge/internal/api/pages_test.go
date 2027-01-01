@@ -22,6 +22,12 @@ const pagesSession = "11111111-1111-4111-8111-111111111111"
 // pagesAgterm answers tree and zmx.list for one split session whose panes live in d.
 func pagesAgterm(t *testing.T, d *zmxholdtest.Daemon, outdated bool) *Handler {
 	t.Helper()
+	_, h := pagesFake(t, d, outdated)
+	return h
+}
+
+func pagesFake(t *testing.T, d *zmxholdtest.Daemon, outdated bool) (*agtermtest.Fake, *Handler) {
+	t.Helper()
 	fake := agtermtest.Start(t, func(req agtermtest.Request) any {
 		switch req.Cmd {
 		case "tree":
@@ -30,6 +36,8 @@ func pagesAgterm(t *testing.T, d *zmxholdtest.Daemon, outdated bool) *Handler {
 				 "htmlOverlays":[{"id":"o1","review":"R"},{"id":"o2","pane":"right","file":"/x/report.html","hidden":true},{"id":"o3","replica":true,"file":"/x/y.html"}]},
 				{"id":"other","reviews":[{"id":"R","title":"The plan"}]},
 				{"id":"row","content":"page","htmlOverlays":[{"id":"o4","file":"/x/row.html"}]}]}]}`)})
+		case "zmx.present":
+			return agtermtest.OK(map[string]any{})
 		case "zmx.list":
 			return agtermtest.OK(map[string]any{"zmx": map[string]any{
 				"endpoint": map[string]any{"socketDirectory": filepath.Dir(d.Path)},
@@ -38,7 +46,7 @@ func pagesAgterm(t *testing.T, d *zmxholdtest.Daemon, outdated bool) *Handler {
 		}
 		return agtermtest.Err("unexpected " + req.Cmd)
 	})
-	return New(agterm.New(fake.Path), "")
+	return fake, New(agterm.New(fake.Path), "")
 }
 
 func refusal(t *testing.T, h *Handler, req Request) string {

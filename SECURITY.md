@@ -55,12 +55,36 @@ On the phone a page is drawn by the system's WebView, and what it may do there d
   content security policy lets nothing run but this app's own script behind the page's buttons.
 - A link opened with `--url` is loaded by the phone itself, from the internet, and has no way to agterm. It
   stays on the server it was opened with unless it was opened with `--browse`, and the bar names the site.
+- A page at plain `http` on the Mac's own loopback, opened with `--url`, comes through the bridge. See below.
 - Markdown, text and pictures load nothing from a network. Their contents never become markup or script.
 - No page can read the phone's files, choose a file, or use the camera, the microphone or the location.
 - A link that leads out of a page opens in the browser, after a question.
 - Cookies and stored data belong to one page and are erased with it, or when the next page is opened if the app
   was killed meanwhile. Pages opened with `--persistent` share a store that stays until the app's data is cleared.
   This takes an Android System WebView with profiles; an older one has one store, erased with every page.
+
+### A page on the Mac's own loopback
+
+Such a page is often a tool that asks for no password, because only programs on the Mac can reach it. The
+paired phone now can too, while agterm shows it that page, and can do there whatever the page can.
+
+What the bridge holds: the phone names a page and never a host or a port. The address is the one agterm gave for a
+page this phone has open at that moment, and only plain `http` to `127.0.0.1`, `::1` or `localhost` is dialled.
+What is connected is that whole server, not one path of it. The connections end with the page, the view and the pairing.
+
+What the phone holds: the app listens on a free port of the phone's `127.0.0.1` while the page is open, and any other app
+on the phone can connect to it. So every request must carry a random cookie, new for each opening, which only the page's
+WebView is given and which its scripts cannot read. A request without it is answered 403 and nothing of it
+reaches the Mac; the cookie is taken out of the others. Requests whose end cannot be told for certain are refused, and
+WebSocket is not carried.
+
+A cookie does not tell ports apart, so the WebView would show it to another app listening on the phone's loopback.
+Each such page therefore has a store of its own, never shared with a page from another address, and what it asks of any
+other port of the phone is blocked. A WebView without profiles opens no such page.
+
+What remains: Android does not let an app stop a page's WebSocket, or the redirect of its picture or script, on the way to
+another port of the phone. Only the page from the Mac could start one, and some app on the phone would have to
+be listening there to gain the use of that page while it stays open.
 
 ### A stolen laptop is explicitly out of scope
 

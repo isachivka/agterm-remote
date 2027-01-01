@@ -318,6 +318,17 @@ class PaneVisit(
         }
     }
 
+    /** One connection to the server of a page on the Mac's own loopback. Blocks, and may be called from any thread. */
+    fun dial(page: VisitPage): PageSocket {
+        val connection = connect() ?: throw WireException(WireFailure.NotPaired)
+        try {
+            return connection.connectPage(sessionId, pane, page.offered)
+        } catch (e: Exception) {
+            connection.close()
+            throw e
+        }
+    }
+
     fun answer(question: Question, answer: Answer) {
         val view = view ?: return
         drafts -= question.id

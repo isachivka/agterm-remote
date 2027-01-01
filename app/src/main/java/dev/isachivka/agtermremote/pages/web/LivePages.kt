@@ -45,6 +45,7 @@ class LivePages(private val app: Context, private val visit: PaneVisit, scope: C
             spec = requireNotNull(page.spec),
             fetch = { path -> client?.fetch(path) ?: throw PageServeClient.Lost("no channel") },
             bridge = { visit.request(page, it) },
+            dial = { visit.dial(page) },
             colors = colors,
             onLoad = { visit.loaded(page.offered, it) },
         )
