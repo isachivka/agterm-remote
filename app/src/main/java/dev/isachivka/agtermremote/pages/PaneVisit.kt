@@ -95,7 +95,14 @@ class PaneVisit(
     val drafts: MutableMap<String, Draft> = mutableMapOf(),
 ) {
     private val _state = MutableStateFlow(VisitState())
+
+    /** Every page agterm handed over during this visit, by id. */
+    val seen: Set<String> get() = offeredIds
+    private val offeredIds = mutableSetOf<String>()
     val state: StateFlow<VisitState> = _state.asStateFlow()
+
+    /** A page is sending its answer, and giving the pane back now could lose it. */
+    val answering: Boolean get() = ending.values.any { it }
 
     /** Channels by page and offer, read by the reading thread. A page that went stays until its channel closes. */
     private val channels = ConcurrentHashMap<Pair<String, Int>, PageServeClient>()
@@ -220,6 +227,7 @@ class PaneVisit(
     }
 
     private fun offered(page: OfferedPage, client: PageServeClient?) {
+        offeredIds += page.id
         remove(page.id)
         gone -= page.id
         closed -= page.id

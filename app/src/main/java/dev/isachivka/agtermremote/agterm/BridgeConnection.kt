@@ -624,6 +624,8 @@ class BridgeConnection private constructor(
                     review = it.optString("kind") == "review",
                     pane = if (it.optString("pane") == Pane.Right.wire) Pane.Right else Pane.Left,
                     title = it.optString("title"),
+                    wide = it.optBoolean("wide"),
+                    hidden = it.optBoolean("hidden"),
                 )
             }
         }

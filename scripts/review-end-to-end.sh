@@ -12,8 +12,10 @@
 #   - a Markdown file whose links work: drawn, then ended on the phone. agterm must have closed it;
 #   - a document with a question: the second choice, the phone turned over, back to the Mac, again on the
 #     phone, submitted. The command waiting on the Mac must have that choice, by the user;
-#   - a diff: a note left unsaved in its editor by going back. agterm must have the note, and the review open;
-#   - a rendered HTML file: a note, closed and kept open, opened again, then ended. agterm must say so.
+#   - a diff over the left pane alone: a note left unsaved in its editor by going to the right pane, which is free, and
+#     back. agterm must have the note, and the review open;
+#   - a rendered HTML file over the whole session: a note, closed and kept open, opened again by its session, seen from
+#     both panes, then ended. agterm must say so.
 # The verdict is the instrumentation's own AND what agterm says about each.
 set -euo pipefail
 
@@ -27,14 +29,15 @@ DIFF="Phone diff $$"
 HTML="Phone page $$"
 PAGE="Phone form $$"
 NOTES="Phone notes $$"
+ROW="Phone row $$"
 
 (cd "$ROOT/bridge" && go build -o "$STATE.bridge" ./cmd/agterm-remote-bridge)
 rm -rf "$STATE" && mkdir -p "$STATE" && chmod 700 "$STATE"
 
-new_session() { agtermctl session new --no-select --name "review-end-to-end" --cwd "$STATE"; }
+new_session() { agtermctl session new --no-select --name "${1:-review-end-to-end}" --cwd "$STATE"; }
 SESSION="$(new_session)"
 DIFF_SESSION="$(new_session)"
-HTML_SESSION="$(new_session)"
+HTML_SESSION="$(new_session "$ROW")"
 PAGE_SESSION="$(new_session)"
 NOTES_SESSION="$(new_session)"
 BRIDGE=""
@@ -68,12 +71,13 @@ mkdir "$STATE/repo"
     git -c user.name=test -c user.email=test@example.invalid commit -q --no-verify -m first
     printf 'one\ntwo and a half\nthree\n' > a.txt
 )
+agtermctl session split on --target "$DIFF_SESSION" >/dev/null
 # The sessions' shells have to be up before a page can cover them.
 sleep 3
 agtermctl review open "$STATE/plan.md" --cards "$STATE/cards.json" --title "$TITLE" --target "$SESSION" --wait --json \
     > "$STATE/answer.json" 2> "$STATE/review.err" &
 WAITING=$!
-DIFF_ID="$(cd "$STATE/repo" && agtermctl review open --diff HEAD --title "$DIFF" --target "$DIFF_SESSION")"
+DIFF_ID="$(cd "$STATE/repo" && agtermctl review open --diff HEAD --title "$DIFF" --pane left --target "$DIFF_SESSION")"
 agtermctl session overlay open --html "$STATE/$PAGE.html" --block --target "$PAGE_SESSION" > "$STATE/page.json" 2> "$STATE/page.err" &
 PAGE_WAITING=$!
 agtermctl session overlay open --markdown "$STATE/$NOTES.md" --navigation --target "$NOTES_SESSION" >/dev/null
@@ -106,7 +110,7 @@ OUT="$STATE/instrument.txt"
 "$ADB" shell am instrument -w -r \
     -e class "$PACKAGE.pages.ReviewEndToEndTest" \
     -e pairingCode "$CODE" \
-    -e review "'$TITLE'" -e diff "'$DIFF'" -e html "'$HTML'" -e page "'$PAGE'" -e notes "'$NOTES'" \
+    -e review "'$TITLE'" -e diff "'$DIFF'" -e html "'$HTML'" -e page "'$PAGE'" -e notes "'$NOTES'" -e row "'$ROW'" \
     "$PACKAGE.test/androidx.test.runner.AndroidJUnitRunner" > "$OUT" 2>&1 || true
 "$ROOT/scripts/lib/instrumentation-verdict.sh" "$OUT" 1 reviewsAreNotedReturnedCancelledAndSubmitted
 

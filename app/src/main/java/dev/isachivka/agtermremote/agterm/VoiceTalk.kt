@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One foreground voice conversation with the Mac: whom it can reach, the turn on its way there and the
- * reply being played. The panel under the terminal and the full screen both draw this.
+ * reply being played. The panel under the terminal draws this.
  */
 internal class VoiceTalk(private val scope: CoroutineScope, ack: MutableState<String>) {
     private class Turn(val target: VoiceTarget, val bytes: ByteArray)
@@ -33,8 +33,6 @@ internal class VoiceTalk(private val scope: CoroutineScope, ack: MutableState<St
     /** The last reply that was played; the Mac drops it once it hears this back. */
     var ack by ack
         private set
-    /** No reply starts playing while the person is choosing something. */
-    var paused = false
 
     private var player: Job? = null
     private var recorder: Job? = null
@@ -55,10 +53,10 @@ internal class VoiceTalk(private val scope: CoroutineScope, ack: MutableState<St
     /**
      * Talks to the Mac until the link fails, then says why and returns.
      *
-     * With [wanted], the list of targets is asked for again while that session is not in it: its agent
-     * may still be starting.
+     * The list of targets is asked for again while the [wanted] session is not in it: its agent may
+     * still be starting.
      */
-    suspend fun run(open: () -> BridgeConnection?, lost: String, wanted: String? = null) {
+    suspend fun run(open: () -> BridgeConnection?, lost: String, wanted: String) {
         try {
             VoiceLink(open).use { link ->
                 targets = withContext(Dispatchers.IO) { link.voiceTargets() }
@@ -68,13 +66,13 @@ internal class VoiceTalk(private val scope: CoroutineScope, ack: MutableState<St
                 try {
                     while (currentCoroutineContext().isActive) {
                         outgoing?.let { send(link, it) }
-                        if (wanted != null && ++ticks % 5 == 0 && targets.none { it.id == wanted }) {
+                        if (++ticks % 5 == 0 && targets.none { it.id == wanted }) {
                             targets = withContext(Dispatchers.IO) { link.voiceTargets() }
                             if (targets.any { it.id == wanted }) note = "Ready"
                         }
-                        if (!recording && !paused) {
+                        if (!recording) {
                             val clip = withContext(Dispatchers.IO) { link.pollVoice(ack) }
-                            if (clip != null && !recording && !paused && outgoing == null) speak(clip)
+                            if (clip != null && !recording && outgoing == null) speak(clip)
                         }
                         delay(600)
                     }

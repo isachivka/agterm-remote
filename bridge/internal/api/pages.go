@@ -30,8 +30,11 @@ type Page struct {
 	ID string `json:"id"`
 	// Kind is review, html, url, image, markdown, text, pdf or document.
 	Kind string `json:"kind"`
-	// Pane is left or right. A page over the whole session goes with the left one.
-	Pane  string `json:"pane"`
+	// Pane is left or right. A page over the whole session goes with the left one, whose viewer agterm
+	// offers it to, and says so in Wide.
+	Pane string `json:"pane"`
+	// Wide is a page over the whole session: it covers both panes.
+	Wide  bool   `json:"wide,omitempty"`
 	Title string `json:"title"`
 	// Hidden is a page the owner put out of sight on the Mac without closing it.
 	Hidden bool `json:"hidden"`
@@ -308,7 +311,7 @@ func pagesOf(s agterm.Session, titles map[string]string) []Page {
 		if o.Replica || o.ID == "" {
 			continue
 		}
-		p := Page{ID: o.ID, Kind: "html", Pane: string(agterm.PaneLeft), Title: o.Title, Hidden: o.Hidden}
+		p := Page{ID: o.ID, Kind: "html", Pane: string(agterm.PaneLeft), Wide: o.Pane == "", Title: o.Title, Hidden: o.Hidden}
 		if o.Pane == string(agterm.PaneRight) {
 			p.Pane = o.Pane
 		}

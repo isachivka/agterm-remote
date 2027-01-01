@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -35,9 +37,9 @@ import dev.isachivka.agtermremote.pages.review.OutsideLink
 import dev.isachivka.agtermremote.pages.review.PageColors
 import dev.isachivka.agtermremote.ui.AppIcons
 
-/** A [LivePage] on the screen, with its history buttons when agterm was asked for them. */
+/** A [LivePage] on the screen, with its history buttons when agterm was asked for them. [belowError]: what else to offer when it did not load. */
 @Composable
-fun PageWeb(page: LivePage, colors: PageColors, modifier: Modifier = Modifier) {
+fun PageWeb(page: LivePage, colors: PageColors, modifier: Modifier = Modifier, belowError: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     LaunchedEffect(page, colors) { page.wear(colors) }
     DisposableEffect(page) { onDispose { page.detach() } }
@@ -51,12 +53,13 @@ fun PageWeb(page: LivePage, colors: PageColors, modifier: Modifier = Modifier) {
             }
             val error = page.error
             if (error != null) Column(
-                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp).testTag(TAG_PAGE_ERROR),
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(24.dp).testTag(TAG_PAGE_ERROR),
                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(stringResource(R.string.page_load_failed), style = MaterialTheme.typography.titleMedium)
                 Text(error.get(context), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                 Button(onClick = page::load, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.page_reload)) }
+                belowError()
             } else if (page.loading) CircularProgressIndicator()
         }
         if (page.spec.navigation) Row(Modifier.fillMaxWidth().testTag(TAG_PAGE_NAV), Arrangement.SpaceEvenly) {

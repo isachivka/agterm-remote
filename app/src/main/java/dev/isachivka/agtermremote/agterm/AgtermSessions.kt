@@ -413,6 +413,33 @@ class AgtermSessions(
     }
 
     /**
+     * **A pane does not carry across sessions, but it is remembered PER session**.
+     *
+     * It used to start at Left unconditionally, on the reasoning TerminalScroll.onSessionOpened
+     * applies to a scroll offset: a value from a different buffer means nothing here. That is
+     * still true of a pane carried over from ANOTHER session. It is not true of this session's
+     * own, which is where he was reading last time he was in it — and it matters more now that
+     * only one pane is on screen at a time.
+     *
+     * **A remembered Right is checked against the row being opened before it is used.** `split`
+     * on that row is the listing the phone just refreshed, so a pane destroyed on the Mac
+     * resolves to Left here, for free, before anything reaches the wire. When the row is stale
+     * the read refusal below catches it and forgets the memory, which is the path that already
+     * existed.
+     */
+    private fun openingPane(session: BridgeSession): Pane =
+        if (paneMemory[session.id] == Pane.Right && session.splitPane) Pane.Right else Pane.Left
+
+    /**
+     * Opens a session the owner picked from the list: on a pane with a page over it if there is one, because
+     * that page is waiting for them, and otherwise where they were.
+     */
+    fun open(session: BridgeSession) {
+        val usual = openingPane(session)
+        watch(session, listOf(usual, usual.other).firstOrNull { session.coverOf(it) != null } ?: usual)
+    }
+
+    /**
      * Drops a session's memory, called from the ONE place that already handles a vanished pane.
      *
      * Separate from [rememberPane] because forgetting is not storing Left: a session whose pane was
@@ -793,7 +820,12 @@ class AgtermSessions(
                 // could disagree, and the state they trust most would be the one we had not corrected.
                 ifCurrent(mine) {
                     _fit.value = FitState(enabled = listing.fitEnabled, columns = listing.fitColumns, rows = listing.fitRows)
-                    _state.value = AgtermUiState.Sessions(listing.sessions, workspaces = listing.workspaces)
+                    // A session opened while this was on its way stays open.
+                    val open = _state.value as? AgtermUiState.Sessions
+                    val row = open?.watching?.let { w -> listing.sessions.firstOrNull { it.id == w.id } }
+                    if (open?.watching != null && row == null) stopWatching()
+                    _state.value = row?.let { open.copy(sessions = listing.sessions, workspaces = listing.workspaces, watching = it) }
+                        ?: AgtermUiState.Sessions(listing.sessions, workspaces = listing.workspaces)
                 }
             }
         } finally {
@@ -1033,27 +1065,16 @@ class AgtermSessions(
      * photograph. The digest is what makes it affordable: 95% of idle polls, measured, move no text at
      * all, and the reply to an unchanged screen carries no body.
      */
-    fun watch(session: BridgeSession) {
+    fun watch(session: BridgeSession) = watch(session, openingPane(session))
+
+    /** Opens [session] on [pane]. That pane has to exist. */
+    fun watch(session: BridgeSession, pane: Pane) {
         poller?.cancel()
         // Remembered so a heal can put them back in it - see startHealing. In memory only.
         lastWatched = session
         val listed = (_state.value as? AgtermUiState.Sessions)?.sessions ?: return
-        // **A pane does not carry across sessions, but it is remembered PER session**.
-        //
-        // It used to start at Left unconditionally, on the reasoning TerminalScroll.onSessionOpened
-        // applies to a scroll offset: a value from a different buffer means nothing here. That is
-        // still true of a pane carried over from ANOTHER session. It is not true of this session's
-        // own, which is where he was reading last time he was in it — and it matters more now that
-        // only one pane is on screen at a time.
-        //
-        // **A remembered Right is checked against the row being opened before it is used.** `split`
-        // on that row is the listing the phone just refreshed, so a pane destroyed on the Mac
-        // resolves to Left here, for free, before anything reaches the wire. When the row is stale
-        // the read refusal below catches it and forgets the memory, which is the path that already
-        // existed.
-        val remembered = paneMemory[session.id]
-        val opening = if (remembered == Pane.Right && session.splitPane) Pane.Right else Pane.Left
-        _pane.value = opening
+        _pane.value = pane
+        rememberPane(session.id, pane)
         _state.value = AgtermUiState.Sessions(listed, watching = session)
         _opened.value++
         // This session's own draft, from memory or from disk - never the previous session's.
@@ -1069,7 +1090,7 @@ class AgtermSessions(
         // **It does not create.** The toggle may start a shell because that is his gesture; coming
         // back to a session may not, which is the rule IntentApplyIfKnown holds for the fit.
         if (session.splitPane) {
-            scope.launch { maximize(session.id, opening, initiated = false) }
+            scope.launch { maximize(session.id, pane, initiated = false) }
         }
 
         poller = scope.launch {
@@ -1816,8 +1837,11 @@ class AgtermSessions(
                 // The list first, always. `watch` needs a Sessions state to attach to and returns
                 // without doing anything from a failure state - so healing straight into a session
                 // would be a loop that silently accomplishes nothing.
+                var back: BridgeSession? = null
                 val resumed = withConnection { bridge ->
                     val listing = bridge.sessions()
+                    // The row as it is now: its pages and its second pane may have changed during the outage.
+                    back = listing.sessions.firstOrNull { it.id == lastWatched?.id }
                     ifCurrent(mine) {
                         _fit.value = FitState(enabled = listing.fitEnabled, columns = listing.fitColumns, rows = listing.fitRows)
                         _state.value = AgtermUiState.Sessions(listing.sessions)
@@ -1827,7 +1851,7 @@ class AgtermSessions(
 
                 // Back to where they were. An outage in the middle of reading a session should end
                 // with that session on screen, not with the list and a second tap to get back.
-                lastWatched?.let { watch(it) }
+                back?.let { watch(it) }
                 return@launch
             }
         }

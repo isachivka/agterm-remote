@@ -59,7 +59,7 @@ class PaneToggleTest {
 
     /** The screen's full argument list, so a test can vary the one thing it is about. */
     @Composable
-    private fun Screen(splitPane: Boolean, shown: Pane = Pane.Left, onTogglePane: () -> Unit = {}, onVoicePanel: (Boolean) -> Unit = {}) {
+    private fun Screen(splitPane: Boolean, shown: Pane = Pane.Left, onTogglePane: () -> Unit = {}, onVoicePanel: (Boolean) -> Unit = {}, waiting: Boolean = false) {
         val one = session(splitPane)
         AgtermScreen(
             state = AgtermUiState.Sessions(listOf(one), watching = one, screen = "$ ls\nfile"),
@@ -70,9 +70,23 @@ class PaneToggleTest {
             onOpenTyping = {}, onCloseTyping = {}, onDraftChange = {}, onSendText = {}, onSendKey = {},
             onPickFile = {}, onPair = {}, onOpenSettings = {},
             paneShown = shown,
+            waiting = waiting,
             onVoicePanel = onVoicePanel,
             onTogglePane = onTogglePane,
         )
+    }
+
+    /** The review covers the left pane alone, so the right one is a terminal and the toggle says where the review is. */
+    @Test
+    fun a_review_over_the_other_pane_puts_a_dot_on_the_toggle() {
+        var waiting by mutableStateOf(true)
+        compose.setContent {
+            AppTheme { Screen(true, Pane.Right, waiting = waiting) }
+        }
+        compose.onNodeWithTag(TAG_PANE_WAITS, useUnmergedTree = true).assertIsDisplayed()
+        waiting = false
+        compose.waitForIdle()
+        compose.onNodeWithTag(TAG_PANE_WAITS, useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

@@ -88,9 +88,6 @@ object AppIcons {
     /** The limits card's refresh, which asks the bridge past its cache. */
     @DrawableRes val Refresh = R.drawable.ic_refresh
 
-    /** A review or a page waiting over the open session. */
-    @DrawableRes val Chat = R.drawable.ic_chat
-
     // The open session: Send on the input bar, and the connection notes over the terminal with the
     // control that puts one away.
     @DrawableRes val ArrowUpward = R.drawable.ic_arrow_upward
@@ -153,7 +150,6 @@ object AppIcons {
         "claude" to Claude,
         "codex" to Codex,
         "refresh" to Refresh,
-        "chat" to Chat,
         "arrow_upward" to ArrowUpward,
         "close" to Close,
         "lan" to Lan,
