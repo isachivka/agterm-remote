@@ -18,8 +18,12 @@ import (
 )
 
 // VerbPageView moves the pages agterm shows over one pane to the phone, for as long as the
-// connection lasts. The one verb whose connection stays open: see [Handler.Stream].
+// connection lasts. Its connection stays open: see [Handler.Stream].
 const VerbPageView = "page.view"
+
+// VerbPageConnect is one connection of a page that lives on this Mac, for the phone that has the page
+// open through [VerbPageView]. After the answer the connection belongs to the page and its server.
+const VerbPageConnect = "page.connect"
 
 // maxViews is how many panes may be on phones at once. Each one is a pane the owner sees covered on
 // the Mac, so this is a bound on a fault and not a number anybody should meet.
@@ -48,6 +52,17 @@ type pageViews struct {
 	// paired is the phones paired right now. Nil only in a test.
 	paired func() []*x509.Certificate
 	views  map[string]*pageView
+	// forwards is what each view's phone may connect to.
+	forwards map[viewed]phoneForwards
+}
+
+// viewed is a pane as a phone names it.
+type viewed struct{ session, pane string }
+
+// phoneForwards belongs to the phone that holds the view and to no other, paired or not.
+type phoneForwards struct {
+	*pages.Forwards
+	certificate string
 }
 
 type pageView struct {
@@ -69,13 +84,19 @@ func (h *Handler) EnablePages(paired func() []*x509.Certificate) {
 
 // Streams reports whether verb is served by [Handler.Stream]. False while pages are off, so the verb is
 // then refused by name like any other this bridge does not know.
-func (h *Handler) Streams(verb string) bool { return h.pages.on && verb == VerbPageView }
+func (h *Handler) Streams(verb string) bool {
+	return h.pages.on && (verb == VerbPageView || verb == VerbPageConnect)
+}
 
 // Stream answers req once through reply, and if that answer was ok serves the pane's pages on conn
-// until the view ends. The phone must wait for the answer before it sends anything.
+// until the view ends, or one connection of such a page until either end closes it. The phone must wait for the answer before it sends anything.
 func (h *Handler) Stream(ctx context.Context, req Request, conn net.Conn, reply func(Response) error) {
 	if !h.pages.stillPaired(ctx) {
 		_ = reply(fail("this phone is no longer paired"))
+		return
+	}
+	if req.Verb == VerbPageConnect {
+		h.connectPage(ctx, req, conn, reply)
 		return
 	}
 	paneID, err := h.paneID(ctx, req)
@@ -100,8 +121,71 @@ func (h *Handler) Stream(ctx context.Context, req Request, conn net.Conn, reply 
 		lead.Release()
 		return
 	}
-	reason := pages.View{Client: h.client, Lead: lead, Session: req.Session, PaneID: paneID, Kinds: req.Kinds}.Run(ctx, conn)
+	forwards, unshare := h.pages.share(ctx, req)
+	defer unshare()
+	reason := pages.View{Client: h.client, Lead: lead, Session: req.Session, PaneID: paneID, Kinds: req.Kinds,
+		Forwards: forwards}.Run(ctx, conn)
 	log.Printf("pages: a view ended (%s)", reason)
+}
+
+// connectPage joins conn to the address of a page this phone has open. Refused like any other request
+// when it has none: a phone can reach through here what agterm is showing it, and nothing else.
+func (h *Handler) connectPage(ctx context.Context, req Request, conn net.Conn, reply func(Response) error) {
+	forwards, err := h.pages.sharedWith(ctx, req)
+	if err != nil {
+		_ = reply(fail(err.Error()))
+		return
+	}
+	tunnel, err := forwards.Open(ctx, req.Page, req.Offer)
+	if err != nil {
+		_ = reply(fail(err.Error()))
+		return
+	}
+	if reply(Response{OK: true}) != nil {
+		tunnel.Close()
+		return
+	}
+	tunnel.Carry(conn)
+}
+
+// share records what the view about to run lets its phone connect to.
+func (p *pageViews) share(ctx context.Context, req Request) (*pages.Forwards, func()) {
+	pane, _ := paneFor(req)
+	at, f := viewed{req.Session, string(pane)}, pages.NewForwards()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.forwards == nil {
+		p.forwards = map[viewed]phoneForwards{}
+	}
+	p.forwards[at] = phoneForwards{f, phoneOf(ctx)}
+	return f, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		delete(p.forwards, at)
+	}
+}
+
+func (p *pageViews) sharedWith(ctx context.Context, req Request) (*pages.Forwards, error) {
+	if err := validateSessionID(req.Session); err != nil {
+		return nil, err
+	}
+	pane, err := paneFor(req)
+	if err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	f, ok := p.forwards[viewed{req.Session, string(pane)}]
+	if !ok || f.certificate != phoneOf(ctx) {
+		return nil, errors.New("that page is no longer open on this phone")
+	}
+	return f.Forwards, nil
+}
+
+// phoneOf is the certificate the connection authenticated with.
+func phoneOf(ctx context.Context) string {
+	certificate, _ := ctx.Value(phoneKey{}).(string)
+	return certificate
 }
 
 // paneID checks the request and finds the stable identity of the pane it names.
@@ -290,7 +374,7 @@ func (p *pageViews) stillPaired(ctx context.Context) bool {
 	if p.paired == nil {
 		return true
 	}
-	certificate, _ := ctx.Value(phoneKey{}).(string)
+	certificate := phoneOf(ctx)
 	for _, c := range p.paired() {
 		if string(c.Raw) == certificate {
 			return true

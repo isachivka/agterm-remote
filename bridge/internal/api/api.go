@@ -76,6 +76,10 @@ type Request struct {
 	Key string `json:"key,omitempty"`
 	// Kinds is what the phone's build can draw, for VerbPageView. See pages.View.
 	Kinds []string `json:"kinds,omitempty"`
+	// Page and Offer name a page this phone has open, for VerbPageConnect, as agterm offered it. The
+	// address behind it is never the phone's to send.
+	Page  string `json:"page,omitempty"`
+	Offer int    `json:"offer,omitempty"`
 	// Name is the file's basename, for VerbFile. Checked by internal/dropoff, which refuses anything
 	// that could be a path rather than repairing it. **The caller never sends a path.**
 	Name string `json:"name,omitempty"`
