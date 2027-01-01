@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.18.1](https://github.com/isachivka/agterm-remote/compare/v0.18.0...v0.18.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **bridge:** ask an outdated zmx daemon which format it reads ([#158](https://github.com/isachivka/agterm-remote/issues/158)) ([136580f](https://github.com/isachivka/agterm-remote/commit/136580fe85cb6b7676fdb80a4ae158c41e94e35e))
+* **mac:** keep a bridge that logs a lot at start running ([#157](https://github.com/isachivka/agterm-remote/issues/157)) ([0dc5381](https://github.com/isachivka/agterm-remote/commit/0dc53815e0bf3d2ce46f00d0b4f332795a1b7b78))
+
 ## [0.18.0](https://github.com/isachivka/agterm-remote/compare/v0.17.1...v0.18.0) (2026-12-31)
 
 
