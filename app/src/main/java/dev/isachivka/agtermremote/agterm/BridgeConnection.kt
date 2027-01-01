@@ -90,7 +90,7 @@ class BridgeConnection private constructor(
         val spaces = reply.optJSONArray("workspaces")?.let { array ->
             (0 until array.length()).mapNotNull { i ->
                 array.optJSONObject(i)?.let {
-                    BridgeWorkspace(id = it.optString("id"), name = it.optString("name"))
+                    BridgeWorkspace(id = it.optString("id"), name = it.optString("name"), root = it.optBoolean("root"))
                 }
             }
         }

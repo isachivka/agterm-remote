@@ -387,8 +387,8 @@ fun AgtermScreen(
                     )
                 }
             }
-            if (watching == null && groups.isNotEmpty()) {
-                val ids = groups.map { it.id }
+            val ids = groups.foldable()
+            if (watching == null && ids.isNotEmpty()) {
                 val allClosed = CollapsedWorkspaces.allClosed(closedWorkspaces, ids)
                 IconButton(
                     onClick = { onClosedWorkspaces(CollapsedWorkspaces.press(closedWorkspaces, ids)) },
@@ -1337,8 +1337,9 @@ private fun SessionList(
         // in agterm's own order at both levels. Recomputed from this listing every time rather than
         // remembered, so a tree that changes shape is followed rather than cached.
         for (group in groups) {
-            val open = group.id !in closed
-            item(key = ListPosition.headingKey(group.id)) {
+            val open = !group.shut(closed)
+            // The top-level sessions are a card with nothing over them, as in agterm's own sidebar.
+            if (!group.root) item(key = ListPosition.headingKey(group.id)) {
                 WorkspaceHeader(
                     group = group,
                     open = open,
@@ -1352,6 +1353,7 @@ private fun SessionList(
             itemsIndexed(group.sessions, key = { _, session -> session.id }) { index, session ->
                 SessionRow(
                     session = session,
+                    first = group.root && index == 0,
                     last = index == group.sessions.lastIndex,
                     onOpen = { onOpen(session) },
                     onOpenReview = { onOpenReview(session, it) },
@@ -1611,6 +1613,8 @@ private fun WorkspaceHeader(
 @Composable
 private fun SessionRow(
     session: BridgeSession,
+    /** The row begins its card, having no heading above it. */
+    first: Boolean,
     last: Boolean,
     onOpen: () -> Unit,
     onOpenReview: (Pane) -> Unit,
@@ -1621,9 +1625,16 @@ private fun SessionRow(
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .padding(bottom = if (last) 12.dp else 0.dp)
-            .clip(if (last) CardBottomShape else RectangleShape)
+            .clip(
+                when {
+                    first && last -> CardShape
+                    first -> CardTopShape
+                    last -> CardBottomShape
+                    else -> RectangleShape
+                },
+            )
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(start = 8.dp, end = 8.dp, bottom = if (last) 8.dp else 0.dp),
+            .padding(start = 8.dp, top = if (first) 8.dp else 0.dp, end = 8.dp, bottom = if (last) 8.dp else 0.dp),
     ) {
         Row(
             modifier = Modifier

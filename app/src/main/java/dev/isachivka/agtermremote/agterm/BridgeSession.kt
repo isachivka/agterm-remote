@@ -241,4 +241,6 @@ data class BridgeWorkspace(
     val id: String,
     /** May be empty. The screen supplies its own label then, rather than the bridge inventing one. */
     val name: String,
+    /** agterm's top-level sessions: first in the list and under no heading, as on the Mac. */
+    val root: Boolean = false,
 )
