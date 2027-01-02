@@ -58,7 +58,10 @@ On the phone a page is drawn by the system's WebView, and what it may do there d
 - A page at plain `http` on the Mac's own loopback, opened with `--url`, comes through the bridge. See below.
 - Markdown, text and pictures load nothing from a network. Their contents never become markup or script.
 - No page can read the phone's files, choose a file, or use the camera, the microphone or the location.
-- A link that leads out of a page opens in the browser, after a question.
+- A link that leads out of a page opens in the browser, after a question. The app's own link to a session is the exception:
+  tapped in a web page, it opens that session at once. Any page in the phone's browser and any app can open the same link. It
+  names a session and a pane and can do no more than show them: nothing is typed, made or closed. Of two panes the one it
+  names is also maximized on the Mac, as when the session is opened from the list.
 - Cookies and stored data belong to one page and are erased with it, or when the next page is opened if the app
   was killed meanwhile. Pages opened with `--persistent` share a store that stays until the app's data is cleared.
   This takes an Android System WebView with profiles; an older one has one store, erased with every page.

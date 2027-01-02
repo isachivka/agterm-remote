@@ -32,6 +32,7 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.isachivka.agtermremote.R
+import dev.isachivka.agtermremote.agterm.SessionLink
 import dev.isachivka.agtermremote.agterm.copyFor
 import dev.isachivka.agtermremote.pages.PageSocket
 import dev.isachivka.agtermremote.pages.review.PageColors
@@ -91,6 +92,9 @@ class LivePage(
 
     /** A link the owner tapped that leads out of the page. */
     var outside by mutableStateOf<Uri?>(null)
+
+    /** A session of the Mac whose link the owner tapped. */
+    var session by mutableStateOf<SessionLink?>(null)
 
     /** A page of this load was shown, so a refused navigation leaves it on the screen. */
     private var shown = false
@@ -353,6 +357,8 @@ class LivePage(
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val u = request.url
             if (u.host == origin) return if (linked != null) target(u.path.orEmpty()) == null else spec.source !is PageSource.File
+            // the app's own link: nothing else opens it from here, and a script alone must not take the owner away
+            if (home != null && request.isForMainFrame && request.hasGesture()) SessionLink.of(u.toString())?.let { session = it; return true }
             val isWeb = u.scheme == "http" || u.scheme == "https"
             // a frame inside a link's page, such as a map or a video, may be from another site
             if (home != null && isWeb && (!request.isForMainFrame && !astray(u.toString()) || allowed(u.toString()))) return false
