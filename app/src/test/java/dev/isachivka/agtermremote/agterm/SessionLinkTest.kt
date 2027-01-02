@@ -35,6 +35,8 @@ class SessionLinkTest {
             "agterm-remote://session/$id/type?pane=left",
             "intent://session/$id?pane=left",
             "intent://session/$id?pane=left#Intent;scheme=tg;end",
+            "intent://session/$id?pane=left#Intent;scheme=agterm-remote;package=org.example.other;end",
+            "intent://session/$id?pane=left#Intent;scheme=agterm-remote;package=dev.isachivka.agtermremote.other;end",
             "intent://session/$id?pane=left#Intent;scheme=agterm-remote;S.text=ls;end",
         ).forEach { assertNull("$it", SessionLink.of(it)) }
     }

@@ -260,7 +260,7 @@ class LivePageTest {
         val link = "intent://session/$id?pane=right#Intent;scheme=agterm-remote;package=dev.isachivka.agtermremote;end"
         val site = """<title>Flows</title><style>button{display:block;width:200px;height:60px}</style>
             <button id="own" onclick="location.href = '$link'">a</button>
-            <button id="other" onclick="location.href = 'intent://session/$id?pane=right#Intent;scheme=tg;end'">b</button>"""
+            <button id="other" onclick="location.href = 'intent://session/$id?pane=right#Intent;scheme=agterm-remote;package=org.example.other;end'">b</button>"""
         Server { site }.use { mac ->
             val page = open(PageSpec(PageSource.Forwarded("http://127.0.0.1:7420/"), javascript = true), dial = mac::dial)
             page.waitFor("document.title === 'Flows'")

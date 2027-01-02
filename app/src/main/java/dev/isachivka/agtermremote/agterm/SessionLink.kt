@@ -11,7 +11,7 @@ data class SessionLink(val id: String, val pane: Pane) {
     companion object {
         private const val TARGET = """session/([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\?pane=(left|right)"""
         private val PLAIN = Regex("agterm-remote://$TARGET")
-        private val INTENT = Regex("intent://$TARGET#Intent;scheme=agterm-remote;package=[A-Za-z0-9_.]+;end")
+        private val INTENT = Regex("intent://$TARGET#Intent;scheme=agterm-remote;package=dev\\.isachivka\\.agtermremote;end")
 
         fun of(url: String?): SessionLink? {
             val (id, pane) = url?.let { PLAIN.matchEntire(it) ?: INTENT.matchEntire(it) }?.destructured ?: return null
