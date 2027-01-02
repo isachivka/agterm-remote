@@ -59,6 +59,12 @@ class PaneVisitViewModel(private val app: Context, private val connect: () -> Br
     /** The owner opens a session from the list: whatever is open over it covers it. */
     fun anew() { passed = emptySet() }
 
+    /** A link leads the owner away from whatever is here. */
+    fun away() {
+        close()
+        anew()
+    }
+
     /**
      * Brings the page over [now] here, or lets go of the one that is no longer over it.
      *

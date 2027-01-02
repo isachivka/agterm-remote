@@ -41,6 +41,7 @@ import dev.isachivka.agtermremote.R
 import dev.isachivka.agtermremote.agterm.BridgeSession
 import dev.isachivka.agtermremote.agterm.Pane
 import dev.isachivka.agtermremote.agterm.PaneToggle
+import dev.isachivka.agtermremote.agterm.SessionLink
 import dev.isachivka.agtermremote.agterm.copyFor
 import dev.isachivka.agtermremote.agterm.pageOver
 import dev.isachivka.agtermremote.agterm.pagesBeside
@@ -65,6 +66,8 @@ class PaneActions(
     val terminal: (page: String?) -> Unit,
     val again: () -> Unit,
     val togglePane: () -> Unit,
+    /** To the session whose link was tapped in the page. */
+    val session: (SessionLink) -> Unit,
 )
 
 /**
@@ -117,6 +120,12 @@ fun PaneScreen(
     val colors = pageColors(page?.spec?.backgroundColor)
     val web = page?.takeIf { it.spec != null && it.spec.source !is PageSource.Other }
         ?.let { p -> remember(live, p.offered.id, p.offered.offer) { live.of(p, colors) } }
+    web?.session?.let { link ->
+        LaunchedEffect(link) {
+            web.session = null
+            actions.session(link)
+        }
+    }
     Column(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = actions.back, Modifier.testTag(TAG_PANE_RETURN)) {

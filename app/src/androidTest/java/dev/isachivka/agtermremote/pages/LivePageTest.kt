@@ -9,6 +9,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.isachivka.agtermremote.agterm.Pane
+import dev.isachivka.agtermremote.agterm.SessionLink
 import dev.isachivka.agtermremote.pages.review.PageColors
 import dev.isachivka.agtermremote.pages.review.PageServeClient
 import dev.isachivka.agtermremote.pages.review.WebLoad
@@ -83,6 +85,13 @@ class LivePageTest {
 
     private fun LivePage.waitFor(code: String) = until("$code; last: ${loads.lastOrNull()}") { js(code) == "true" }
 
+    /** A real touch, which a script's click() is not. */
+    private fun LivePage.tap(selector: String) {
+        val (x, y) = js("(() => { const r = document.querySelector(\"$selector\").getBoundingClientRect(); return (r.x + r.width / 2) * devicePixelRatio + ' ' + (r.y + r.height / 2) * devicePixelRatio })()")
+            .trim('"').split(' ').map { it.toFloat() }
+        compose.onNodeWithTag(TAG_PAGE_WEB).performTouchInput { click(Offset(x, y)) }
+    }
+
     private fun log(what: String) { android.util.Log.i("LivePageTest", what) }
 
     private fun until(what: String, check: () -> Boolean) {
@@ -143,10 +152,8 @@ class LivePageTest {
         page.js("location.href = 'https://' + location.host + '/etc/c.md'")
         compose.setContent { AppTheme { PageWeb(page, colors) } }
         until("the page to be laid out") { page.js("innerWidth > 0 && document.querySelector('a').getBoundingClientRect().width > 0") == "true" }
-        // a real touch: the WebView does not go back to a page that was left without one
-        val (x, y) = page.js("(() => { const r = document.querySelector('a[href=\"b.md\"]').getBoundingClientRect(); return (r.x + r.width / 2) * devicePixelRatio + ' ' + (r.y + r.height / 2) * devicePixelRatio })()")
-            .trim('"').split(' ').map { it.toFloat() }
-        compose.onNodeWithTag(TAG_PAGE_WEB).performTouchInput { click(Offset(x, y)) }
+        // the WebView does not go back to a page that was left without a touch
+        page.tap("a[href='b.md']")
         page.waitFor("document.querySelector('h1')?.textContent === 'Two'")
         compose.waitUntil(15_000) { page.canBack }
         compose.onNodeWithTag(TAG_PAGE_NAV).onChildAt(0).performClick()
@@ -243,6 +250,36 @@ class LivePageTest {
                 instrumentation.runOnMainSync { page.close() }
                 assertTrue("the port outlives the page", runCatching { Socket("127.0.0.1", door).close() }.isFailure)
             }
+        }
+    }
+
+    /** The terminal button of flows, whose page is served on the Mac's loopback. */
+    @Test
+    fun aTappedLinkToASessionIsHandedToTheAppAndNoOther() {
+        val id = "D219209D-BA82-453D-AF2E-58BAFBA05AA7"
+        val link = "intent://session/$id?pane=right#Intent;scheme=agterm-remote;package=dev.isachivka.agtermremote;end"
+        val site = """<title>Flows</title><style>button{display:block;width:200px;height:60px}</style>
+            <button id="own" onclick="location.href = '$link'">a</button>
+            <button id="other" onclick="location.href = 'intent://session/$id?pane=right#Intent;scheme=tg;end'">b</button>"""
+        Server { site }.use { mac ->
+            val page = open(PageSpec(PageSource.Forwarded("http://127.0.0.1:7420/"), javascript = true), dial = mac::dial)
+            page.waitFor("document.title === 'Flows'")
+            compose.setContent { AppTheme { PageWeb(page, colors) } }
+            until("the page to be laid out") { page.js("innerWidth > 0 && document.getElementById('own').getBoundingClientRect().width > 0") == "true" }
+
+            page.js("location.href = '$link'")
+            Thread.sleep(1_000)
+            assertEquals("a script alone leads nowhere", null, page.session)
+            page.tap("#other")
+            Thread.sleep(1_000)
+            assertEquals("a link of another app", null, page.session)
+
+            page.tap("#own")
+            until("the session") { page.session != null }
+            assertEquals(SessionLink(id, Pane.Right), page.session)
+            assertEquals("the page stays", "\"Flows\"", page.js("document.title"))
+            assertEquals(null, page.error)
+            assertEquals(null, page.outside)
         }
     }
 

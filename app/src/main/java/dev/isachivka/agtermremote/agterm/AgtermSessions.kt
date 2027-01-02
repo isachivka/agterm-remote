@@ -326,6 +326,9 @@ class AgtermSessions(
     private val draftWriteDelayMs: Long = DRAFT_WRITE_DELAY_MS,
     /** The pause between a text landing and the Return that follows it. Zero in tests that count calls. */
     private val enterAfterTextMs: Long = ENTER_AFTER_TEXT_MS,
+    /** Both injectable so a test of an outage does not take one. */
+    private val quietRetriesMs: List<Long> = Reconnect.QUIET_RETRY_DELAYS_MS,
+    private val healIntervalMs: Long = Reconnect.HEAL_INTERVAL_MS,
 ) {
 
     /**
@@ -723,6 +726,13 @@ class AgtermSessions(
      */
     private var lastWatched: BridgeSession? = null
 
+    /** What [show] was asked for and has not opened yet. An outage does not lose it; the owner's own next step does. */
+    private class Target(val id: String, val pane: Pane?, val from: String?, val onLeave: () -> Unit)
+    private var target: Target? = null
+
+    /** The session whose page led to the open one. See [leave]. */
+    private var cameFrom: String? = null
+
     /**
      * Fetches the list. Safe to call repeatedly; the owner's refresh is the same path, and so is the
      * refresh after a create or a rename.
@@ -795,6 +805,8 @@ class AgtermSessions(
         val mine = epoch
         if (fetchingIn == mine) return
         fetchingIn = mine
+        val wanted = target
+        var listed = false
         try {
             // Loading is a state for "nothing to show yet", and only then.
             val showing = _state.value as? AgtermUiState.Sessions
@@ -805,7 +817,7 @@ class AgtermSessions(
                 // A refresh must not blank a list that is showing.
                 _state.value = showing.copy(refreshing = true)
             }
-            withConnection {
+            listed = withConnection {
                 val listing = it.sessions()
                 // **The setting is adopted from the LIST reply, before the owner touches anything.**
                 //
@@ -823,7 +835,7 @@ class AgtermSessions(
                     // A session opened while this was on its way stays open.
                     val open = _state.value as? AgtermUiState.Sessions
                     val row = open?.watching?.let { w -> listing.sessions.firstOrNull { it.id == w.id } }
-                    if (open?.watching != null && row == null) stopWatching()
+                    if (open?.watching != null && row == null) closeWatched()
                     _state.value = row?.let { open.copy(sessions = listing.sessions, workspaces = listing.workspaces, watching = it) }
                         ?: AgtermUiState.Sessions(listing.sessions, workspaces = listing.workspaces)
                 }
@@ -843,6 +855,7 @@ class AgtermSessions(
                     ?.let { _state.value = it.copy(refreshing = false) }
             }
         }
+        if (listed && epoch == mine) arrive(wanted)
     }
 
     /**
@@ -1069,6 +1082,12 @@ class AgtermSessions(
 
     /** Opens [session] on [pane]. That pane has to exist. */
     fun watch(session: BridgeSession, pane: Pane) {
+        target = null
+        cameFrom = null
+        reopen(session, pane)
+    }
+
+    private fun reopen(session: BridgeSession, pane: Pane) {
         poller?.cancel()
         // Remembered so a heal can put them back in it - see startHealing. In memory only.
         lastWatched = session
@@ -1565,8 +1584,52 @@ class AgtermSessions(
         }
     }
 
+    /**
+     * Opens session [id] as soon as the laptop's list has it: a link names a session that this phone may not have heard of.
+     *
+     * [pane] null is the pane the owner would get by tapping the row. A session that is gone, or whose right pane is, leaves
+     * the list on the screen: the left pane is another agent's. [from] is the session whose page had the link, for [leave].
+     * [onLeave] runs once that is known, just before the screen changes.
+     */
+    fun show(id: String, pane: Pane?, from: String? = null, onLeave: () -> Unit = {}): Job {
+        target = Target(id, pane, from, onLeave)
+        return refresh()
+    }
+
+    /** Out of the session: to the one whose page led here, and otherwise to the list. */
+    fun leave(onLeave: () -> Unit = {}): Job? {
+        val home = cameFrom
+        // Once: a second press, or a slow laptop, gets the list.
+        cameFrom = null
+        if (home != null) return show(home, pane = null, onLeave = onLeave)
+        stopWatching()
+        return null
+    }
+
+    /** The list has come. [wanted] is the target it was asked for with; a list asked for earlier cannot say that a session is gone. */
+    private suspend fun arrive(wanted: Target?) {
+        val to = target ?: return
+        val rows = (_state.value as? AgtermUiState.Sessions)?.sessions ?: return
+        val row = rows.firstOrNull { it.id.equals(to.id, ignoreCase = true) }?.takeIf { to.pane != Pane.Right || it.splitPane }
+        if (row != null || to === wanted) to.onLeave()
+        when {
+            row != null -> {
+                if (to.pane == null) open(row) else watch(row, to.pane)
+                cameFrom = to.from
+            }
+            to === wanted -> stopWatching()
+            else -> refreshNow()
+        }
+    }
+
     /** Back to the list. Stops the polling immediately rather than at the next tick. */
     fun stopWatching() {
+        target = null
+        cameFrom = null
+        closeWatched()
+    }
+
+    private fun closeWatched() {
         poller?.cancel()
         poller = null
         // They left on purpose, so a heal must not drag them back into a session they closed.
@@ -1605,6 +1668,8 @@ class AgtermSessions(
         healer?.cancel()
         healer = null
         lastWatched = null
+        target = null
+        cameFrom = null
     }
 
     /**
@@ -1716,7 +1781,7 @@ class AgtermSessions(
                 // connection, or a router with nothing behind it, is what a two-second deploy looks
                 // like from here, and it heals on its own. Anything about identity goes straight to
                 // the screen - retrying a security boundary would turn it into a spinner.
-                if (Reconnect.isTransient(e.failure) && attempt < Reconnect.QUIET_RETRY_DELAYS_MS.size) {
+                if (Reconnect.isTransient(e.failure) && attempt < quietRetriesMs.size) {
                     // **The quiet phase stops being silent.** Waiting one out is what the phone is
                     // doing, and until now the owner saw a frozen screen and no account of the gap.
                     // The note says that and nothing about why - from here a restarting bridge, a
@@ -1725,7 +1790,7 @@ class AgtermSessions(
                         recovering = true
                         _link.value = LinkNote.Reconnecting
                     }
-                    delay(Reconnect.QUIET_RETRY_DELAYS_MS[attempt])
+                    delay(quietRetriesMs[attempt])
                     return@withContext attemptWithConnection(block, onRefusedContent, onRefused, attempt + 1, mine)
                 }
                 ifCurrent(mine) {
@@ -1801,8 +1866,8 @@ class AgtermSessions(
                 false
             } catch (e: Exception) {
                 if (!ifCurrent(mine) { dropConnection() }) return@withContext false
-                if (attempt < Reconnect.QUIET_RETRY_DELAYS_MS.size) {
-                    delay(Reconnect.QUIET_RETRY_DELAYS_MS[attempt])
+                if (attempt < quietRetriesMs.size) {
+                    delay(quietRetriesMs[attempt])
                     return@withContext attemptWithConnection(block, onRefusedContent, onRefused, attempt + 1, mine)
                 }
                 ifCurrent(mine) {
@@ -1831,13 +1896,14 @@ class AgtermSessions(
         val mine = epoch
         healer = scope.launch {
             while (isActive && _state.value is AgtermUiState.Failed) {
-                delay(Reconnect.HEAL_INTERVAL_MS)
+                delay(healIntervalMs)
                 if (_state.value !is AgtermUiState.Failed) return@launch
 
                 // The list first, always. `watch` needs a Sessions state to attach to and returns
                 // without doing anything from a failure state - so healing straight into a session
                 // would be a loop that silently accomplishes nothing.
                 var back: BridgeSession? = null
+                val wanted = target
                 val resumed = withConnection { bridge ->
                     val listing = bridge.sessions()
                     // The row as it is now: its pages and its second pane may have changed during the outage.
@@ -1851,7 +1917,9 @@ class AgtermSessions(
 
                 // Back to where they were. An outage in the middle of reading a session should end
                 // with that session on screen, not with the list and a second tap to get back.
-                back?.let { watch(it) }
+                // Unless a link has asked for another meanwhile.
+                if (target != null) arrive(wanted)
+                else back?.let { reopen(it, openingPane(it)) } ?: run { cameFrom = null }
                 return@launch
             }
         }

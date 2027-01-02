@@ -45,6 +45,13 @@ fun agtermViewModel(): AgtermViewModel {
     return viewModel(factory = viewModelFactory { initializer { AgtermViewModel(context) } })
 }
 
+/** The activity's one [PaneVisitViewModel], for the same reason. */
+@Composable
+fun paneVisitViewModel(): PaneVisitViewModel {
+    val context = LocalContext.current.applicationContext
+    return viewModel(factory = viewModelFactory { initializer { PaneVisitViewModel(context) { connect(context) } } })
+}
+
 /** How long a page opened on the Mac may go unseen over an open session. */
 private const val LABELS_MS = 5_000L
 
@@ -129,9 +136,7 @@ fun AgtermHost(
     val headset by HeadsetService.state.collectAsStateWithLifecycle()
     var recording by remember { mutableStateOf(false) }
 
-    val visits: PaneVisitViewModel = viewModel(
-        factory = viewModelFactory { initializer { context.applicationContext.let { app -> PaneVisitViewModel(app) { connect(app) } } } },
-    )
+    val visits = paneVisitViewModel()
     // **Coming back to this screen re-asks the one question only the settings screen can change.**
     //
     // `NotPaired` is deliberately not a list - refreshing under a screen with a button on it would
@@ -178,9 +183,10 @@ fun AgtermHost(
         }
     }
 
-    val toList = {
+    val leave = {
         voiceSession.value = null
-        sessions.stopWatching()
+        sessions.leave(visits::away)
+        Unit
     }
     // **A page covers its pane here as it does on the Mac**, so the terminal under it is not drawn at all. Only a
     // recording is let finish first: a page opened on the Mac must not cut a sentence off.
@@ -215,12 +221,13 @@ fun AgtermHost(
                 actions = PaneActions(
                     back = {
                         visits.close()
-                        toList()
+                        leave()
                     },
                     done = { past(null) },
                     terminal = past,
                     again = visits::again,
                     togglePane = sessions::togglePane,
+                    session = { link -> sessions.show(link.id, link.pane, from = session.id, onLeave = visits::away) },
                 ),
                 modifier = modifier,
             )
@@ -256,7 +263,7 @@ fun AgtermHost(
             visits.anew()
             sessions.open(it)
         },
-        onCloseSession = toList,
+        onCloseSession = leave,
         onFitToPhone = { boxWidthDp, charMilliDp, recalibrate ->
             sessions.fitToPhone(boxWidthDp, charMilliDp, recalibrate)
         },

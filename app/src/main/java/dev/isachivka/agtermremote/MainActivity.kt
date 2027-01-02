@@ -1,5 +1,6 @@
 package dev.isachivka.agtermremote
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -19,7 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.isachivka.agtermremote.agterm.AgtermHost
+import dev.isachivka.agtermremote.agterm.SessionLink
 import dev.isachivka.agtermremote.agterm.agtermViewModel
+import dev.isachivka.agtermremote.agterm.paneVisitViewModel
 import dev.isachivka.agtermremote.pairing.PairedLaptop
 import dev.isachivka.agtermremote.pairing.PhoneIdentity
 import dev.isachivka.agtermremote.settings.LaptopSettings
@@ -35,8 +38,19 @@ import dev.isachivka.agtermremote.ui.theme.AppTheme
 import kotlinx.coroutines.flow.drop
 
 class MainActivity : ComponentActivity() {
+
+    /** A link that opened the app and was not followed yet. */
+    private var link by mutableStateOf<SessionLink?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        SessionLink.of(intent.dataString)?.let { link = it }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Once: a rotation and the list of recent apps bring the same intent again.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) link = SessionLink.of(intent.dataString)
         setContent {
             AppTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -54,7 +68,7 @@ class MainActivity : ComponentActivity() {
                     // being resized as well, and removed again when the measurement showed both
                     // builds reporting the same full-screen frame. The jump had another cause - see
                     // windowSoftInputMode in the manifest.
-                    App(modifier = Modifier.safeDrawingPadding())
+                    App(modifier = Modifier.safeDrawingPadding(), link = link, onLink = { link = null })
                 }
             }
         }
@@ -79,7 +93,7 @@ class MainActivity : ComponentActivity() {
  * the process is killed in the background.
  */
 @Composable
-fun App(modifier: Modifier = Modifier) {
+fun App(modifier: Modifier = Modifier, link: SessionLink? = null, onLink: () -> Unit = {}) {
     val context = LocalContext.current
 
     // One store, read by the start rule below and handed to the pairing screen, so "is a laptop
@@ -101,6 +115,16 @@ fun App(modifier: Modifier = Modifier) {
     // move together.
     var stack by rememberSaveable(stateSaver = BackStack.StateSaver) {
         mutableStateOf(BackStack.initialFor(startDestination(hasPairedLaptop = pairedLaptop.isPaired)))
+    }
+
+    val visits = paneVisitViewModel()
+    LaunchedEffect(link) {
+        if (link == null) return@LaunchedEffect
+        onLink()
+        // With no laptop there is nothing to show, and pairing is what this screen is for.
+        if (!pairedLaptop.isPaired) return@LaunchedEffect
+        stack = BackStack.initialFor(Start.Terminal)
+        terminal.sessions.show(link.id, link.pane, onLeave = visits::away)
     }
 
     // Enabled only when there is somewhere to go back to, so that back on the terminal exits the
