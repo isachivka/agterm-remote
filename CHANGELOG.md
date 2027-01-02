@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/isachivka/agterm-remote/compare/v0.21.0...v0.22.0) (2027-01-02)
+
+
+### Features
+
+* **app:** open a session from a link ([#167](https://github.com/isachivka/agterm-remote/issues/167)) ([60b8552](https://github.com/isachivka/agterm-remote/commit/60b8552dac3a89c6eb6bdb46afddc0eeb289ab18))
+
 ## [0.21.0](https://github.com/isachivka/agterm-remote/compare/v0.20.0...v0.21.0) (2027-01-01)
 
 
