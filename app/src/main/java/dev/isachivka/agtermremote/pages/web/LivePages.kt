@@ -36,6 +36,9 @@ class LivePages(private val app: Context, private val visit: PaneVisit, scope: C
         }
     }
 
+    /** The owner is choosing files for one of them. */
+    val choosing get() = live.values.any { it.choosing != null }
+
     /** The web view of [page], made and loading if there is none yet. */
     fun of(page: VisitPage, colors: PageColors): LivePage = live.getOrPut(page.offered.id to page.offered.offer) {
         val client = page.client

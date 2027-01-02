@@ -71,6 +71,11 @@
             android:exported="false"
             android:stopWithTask="true"
             android:foregroundServiceType="microphone|mediaPlayback" />
+        <service
+            android:name=".pages.web.ChoosingService"
+            android:exported="false"
+            android:stopWithTask="true"
+            android:foregroundServiceType="shortService" />
 
         <!--
           adjustResize, stated rather than left to the system.
