@@ -177,6 +177,11 @@ class LocalDoorTest {
         say(get("/before")); ok()
         door.close()
         ended()
-        assertFalse("somebody still listens", runCatching { Socket(loopback, door.port).close() }.isSuccess)
+        // Linux lets a caller in for a moment more, until the thread that waited in accept() is out of it.
+        val deadline = System.nanoTime() + 5_000_000_000
+        fun listens() = runCatching { Socket(loopback, door.port).close() }.isSuccess
+        // with a pause: without one this machine's ports run out, and that looks like a closed door
+        while (listens() && System.nanoTime() < deadline) Thread.sleep(20)
+        assertFalse("somebody still listens", listens())
     }
 }
