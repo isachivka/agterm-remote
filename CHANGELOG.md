@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/isachivka/agterm-remote/compare/v0.22.0...v0.23.0) (2027-01-02)
+
+
+### Features
+
+* **app:** let a page of the Mac ask for files ([#169](https://github.com/isachivka/agterm-remote/issues/169)) ([d35679a](https://github.com/isachivka/agterm-remote/commit/d35679a33eb4b0755ee6b220ab61dc3b4255a8c7))
+
 ## [0.22.0](https://github.com/isachivka/agterm-remote/compare/v0.21.0...v0.22.0) (2027-01-02)
 
 
