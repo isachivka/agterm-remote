@@ -81,14 +81,14 @@ sealed interface WireFailure {
         /**
          * **Every value here has a constructor, and that was checked rather than intended.**
          *
-         * `WebSocketStream` builds `Connecting` and `AwaitingResponse`; `TlsDriver` builds
+         * `WebSocketStream` builds `Connecting`, `AwaitingResponse` and `Sending`; `TlsDriver` builds
          * `Handshaking`. A fourth, `Idle`, was written here in advance for the driver and the driver
          * never had a use for it: an idle read is already bounded one layer down, where it is called
          * `AwaitingResponse`. It was deleted rather than kept for a future caller, because an enum
          * value nothing constructs is an unreachable branch wearing a different hat — it reads as
          * coverage and the next person preserves a state that never occurs.
          */
-        enum class Stage { Connecting, Handshaking, AwaitingResponse }
+        enum class Stage { Connecting, Handshaking, AwaitingResponse, Sending }
     }
 
     /**

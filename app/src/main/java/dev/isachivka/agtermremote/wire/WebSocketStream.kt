@@ -95,11 +95,31 @@ class WebSocketStream private constructor(
         override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
 
         override fun write(b: ByteArray, off: Int, len: Int) {
+            awaitRoom()
             // One message per write. The driver above hands whole TLS records, and splitting them
             // further would only make the frame boundaries the straddle test cares about finer.
             if (!socket.send(b.toByteString(off, len))) {
                 throw WireException(failure.get() ?: WireFailure.CannotReach)
             }
+        }
+    }
+
+    /**
+     * Waits until the network has taken most of what was written. OkHttp queues everything at once and ends the socket
+     * when 16 MB are unsent, which a large file from a page reaches on any network slower than this loop.
+     */
+    private fun awaitRoom() {
+        var left = socket.queueSize()
+        var since = System.nanoTime()
+        while (left > MAX_UNSENT_BYTES) {
+            failure.get()?.let { throw WireException(it) }
+            Thread.sleep(ROOM_POLL_MS)
+            val now = socket.queueSize()
+            if (now < left) since = System.nanoTime()
+            else if (System.nanoTime() - since > TimeUnit.SECONDS.toNanos(quietSeconds ?: READ_TIMEOUT_SECONDS)) {
+                throw WireException(WireFailure.TimedOut(WireFailure.TimedOut.Stage.Sending))
+            }
+            left = now
         }
     }
 
@@ -113,6 +133,8 @@ class WebSocketStream private constructor(
         /** Generous: the driver above reads continuously, so a backlog this deep means it has stopped. */
         const val MAX_QUEUED_MESSAGES = 256
         private const val NORMAL_CLOSURE = 1000
+        private const val MAX_UNSENT_BYTES = 1L * 1024 * 1024
+        private const val ROOM_POLL_MS = 5L
 
         /**
          * Opens the WebSocket, or fails with a reason the copy can branch on.

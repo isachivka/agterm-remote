@@ -11,6 +11,8 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /**
@@ -74,6 +76,47 @@ class WebSocketStreamTest {
             thread { Thread.sleep(1_500); stream.output.write(7) }
             assertEquals(7, stream.input.read())
         }
+    }
+
+    /** A file sent from a page is written far faster than a mobile network takes it, and OkHttp ends a socket with 16 MB unsent. */
+    @Test
+    fun `more than the socket holds is sent at the pace of the far end`() {
+        val arrived = AtomicLong()
+        server.enqueue(
+            MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    Thread.sleep(1)
+                    arrived.addAndGet(bytes.size.toLong())
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
+            }).build(),
+        )
+        server.start()
+        val size = 24L * 1024 * 1024
+
+        WebSocketStream.open(wsUrl()).use { stream ->
+            val piece = ByteArray(16_384)
+            repeat((size / piece.size).toInt()) { stream.output.write(piece) }
+            val end = System.nanoTime() + 30_000_000_000
+            while (arrived.get() < size && System.nanoTime() < end) Thread.sleep(20)
+            assertEquals(size, arrived.get())
+        }
+    }
+
+    @Test
+    fun `a far end that takes nothing ends the sending as a stall`() {
+        val done = CountDownLatch(1)
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) { done.await() }
+        }).build())
+        server.start()
+
+        val stream = WebSocketStream.open(wsUrl())
+        stream.quietSeconds = 1
+        val stalled = assertThrows(WireException::class.java) { repeat(2_000) { stream.output.write(ByteArray(16_384)) } }
+        assertEquals(WireFailure.TimedOut(WireFailure.TimedOut.Stage.Sending), stalled.failure)
+        done.countDown()
     }
 
     @Test
