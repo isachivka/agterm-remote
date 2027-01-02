@@ -25,7 +25,12 @@ import kotlinx.coroutines.launch
  * It is not saved with the screen's state: taking a pane covers it on the Mac, and that follows from the owner
  * opening a session here, not from an app brought back from the dead.
  */
-class PaneVisitViewModel(private val app: Context, private val connect: () -> BridgeConnection?) : ViewModel() {
+class PaneVisitViewModel(
+    private val app: Context,
+    private val absenceMs: Long = ABSENCE_MS,
+    private val choosingMs: Long = CHOOSING_MS,
+    private val connect: () -> BridgeConnection?,
+) : ViewModel() {
 
     var visit by mutableStateOf<PaneVisit?>(null)
         private set
@@ -128,12 +133,13 @@ class PaneVisitViewModel(private val app: Context, private val connect: () -> Br
 
     /**
      * The app went out of sight. A glance at another app keeps the page; a longer absence gives it back,
-     * because the owner may be at the Mac by then. It is here again when they are.
+     * because the owner may be at the Mac by then. It is here again when they are. The system's picker is another app too.
      */
     fun hidden() {
         absence?.cancel()
+        val patience = if (live?.choosing == true) choosingMs else absenceMs
         absence = viewModelScope.launch {
-            delay(ABSENCE_MS)
+            delay(patience)
             visit?.takeIf { it.state.value.over == null }?.let {
                 absent = true
                 it.leave()
@@ -151,5 +157,11 @@ class PaneVisitViewModel(private val app: Context, private val connect: () -> Br
 
     private companion object {
         const val ABSENCE_MS = 15_000L
+
+        /**
+         * Finding a file takes longer than a glance, and the page waits for it with what was typed there. Less than the
+         * three minutes Android gives [dev.isachivka.agtermremote.pages.web.ChoosingService].
+         */
+        const val CHOOSING_MS = 170_000L
     }
 }

@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ServiceWorkerClient
 import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -58,6 +59,12 @@ import java.io.ByteArrayInputStream
 import java.util.UUID
 import kotlin.concurrent.thread
 
+/** A page's request for files of this phone. */
+class FileChoice(val answer: ValueCallback<Array<Uri>?>) {
+    /** The system's picker is open, and a screen made anew must not open another. */
+    var asked = false
+}
+
 /**
  * One page of the Mac in a WebView: a link, an HTML file, a picture, Markdown or a text.
  *
@@ -65,7 +72,8 @@ import kotlin.concurrent.thread
  * typed into the page and where its scripts were. [attach] and [detach] give it the activity of the moment.
  *
  * What the WebView may do is decided here. Files of the Mac arrive only through [fetch], under a host that exists
- * nowhere; the phone's own files are closed; and [bridge] is given only to an HTML file's main frame.
+ * nowhere; the phone's own files are closed, but for those the owner chooses for a page of the Mac; and [bridge] is given
+ * only to an HTML file's main frame.
  */
 class LivePage(
     private val app: Context,
@@ -95,6 +103,9 @@ class LivePage(
 
     /** A session of the Mac whose link the owner tapped. */
     var session by mutableStateOf<SessionLink?>(null)
+
+    /** The page waits while the owner chooses files for it. */
+    var choosing by mutableStateOf<FileChoice?>(null); private set
 
     /** A page of this load was shown, so a refused navigation leaves it on the screen. */
     private var shown = false
@@ -197,9 +208,18 @@ class LivePage(
         context.baseContext = app
     }
 
+    /** What the owner chose, or nothing. Answered once: without an answer the WebView asks no more, and a second one breaks it. */
+    fun chosen(files: List<Uri>) {
+        val asked = choosing ?: return
+        choosing = null
+        ChoosingService.stop(app)
+        asked.answer.onReceiveValue(files.toTypedArray().takeIf { it.isNotEmpty() })
+    }
+
     /** The page is not on this phone any more. */
     fun close() {
         scope.cancel()
+        chosen(emptyList())
         detach()
         web?.destroy()
         web = null
@@ -261,8 +281,7 @@ class LivePage(
                 (0 until d.mimeTypeCount).any { !d.getMimeType(it).startsWith("text/") }
             } == true
         }
-        // The plain one shows alert, confirm and prompt, and says no to everything else: files, camera, location.
-        if (spec.javascript) webChromeClient = WebChromeClient()
+        if (spec.javascript) webChromeClient = Chrome()
         webViewClient = Client()
         if (bridged) WebViewCompat.addWebMessageListener(this, PageBridge.LISTENER, setOf("https://$origin")) { _, message, _, mainFrame, reply ->
             // data throws for bytes, which a script may send too
@@ -280,6 +299,18 @@ class LivePage(
                     answer(try { PageBridge.answer(id, bridge(body.toString())) } catch (e: Exception) { PageBridge.refusal(id, e.message ?: "request failed") })
                 }
             }
+        }
+    }
+
+    /** Shows alert, confirm and prompt as the plain one does, and says no to the camera and the location. */
+    private inner class Chrome : WebChromeClient() {
+        /** Only a page of the Mac itself may ask for files, and only while its own server is on the screen. The WebView asks after a tap. */
+        override fun onShowFileChooser(view: WebView, answer: ValueCallback<Array<Uri>?>, params: FileChooserParams): Boolean {
+            if (door == null || !PageRules.staysHome(view.url.orEmpty(), door.url)) return false
+            chosen(emptyList())
+            choosing = FileChoice(answer)
+            ChoosingService.start(app)
+            return true
         }
     }
 

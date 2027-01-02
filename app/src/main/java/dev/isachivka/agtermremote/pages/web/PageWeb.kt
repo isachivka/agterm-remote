@@ -1,7 +1,10 @@
 // Adapted from agdroid (MIT, Copyright (c) 2026 Viktor Usachev). See THIRD_PARTY.md, entry "agdroid: HTML pages".
 package dev.isachivka.agtermremote.pages.web
 
+import android.content.ActivityNotFoundException
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +46,14 @@ fun PageWeb(page: LivePage, colors: PageColors, modifier: Modifier = Modifier, b
     val context = LocalContext.current
     LaunchedEffect(page, colors) { page.wear(colors) }
     DisposableEffect(page) { onDispose { page.detach() } }
+    val choose = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { page.chosen(it) }
+    page.choosing?.let { choice ->
+        LaunchedEffect(choice) {
+            if (choice.asked) return@LaunchedEffect
+            choice.asked = true
+            try { choose.launch(arrayOf("*/*")) } catch (_: ActivityNotFoundException) { page.chosen(emptyList()) }
+        }
+    }
     // on only while there is somewhere to go back to, or the system would show the screen leaving
     BackHandler(enabled = page.canBack) { page.back() }
     Column(modifier.fillMaxSize()) {

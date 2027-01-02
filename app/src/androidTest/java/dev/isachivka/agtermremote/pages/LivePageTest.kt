@@ -1,5 +1,12 @@
 package dev.isachivka.agtermremote.pages
 
+import android.content.ContentValues
+import android.net.Uri
+import android.provider.MediaStore
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -28,7 +35,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
@@ -49,7 +58,12 @@ class LivePageTest {
     private val pages = mutableListOf<LivePage>()
     private val colors = PageColors("#101010", "#f0f0f0", dark = true)
 
-    @After fun tearDown() = instrumentation.runOnMainSync { pages.forEach { it.close() } }
+    private val documents = mutableListOf<Uri>()
+
+    @After fun tearDown() {
+        instrumentation.runOnMainSync { pages.forEach { it.close() } }
+        documents.forEach { instrumentation.targetContext.contentResolver.delete(it, null, null) }
+    }
 
     private fun open(spec: PageSpec, files: Map<String, String> = emptyMap(), id: String = "PAGE-${pages.size}", dial: () -> PageSocket = { error("nothing to dial") }): LivePage {
         lateinit var page: LivePage
@@ -93,6 +107,9 @@ class LivePageTest {
     }
 
     private fun log(what: String) { android.util.Log.i("LivePageTest", what) }
+
+    /** For what comes from the screen, which the test's own clock draws. */
+    private fun untilDrawn(what: String, check: () -> Boolean) = until(what) { compose.waitForIdle(); check() }
 
     private fun until(what: String, check: () -> Boolean) {
         val end = System.currentTimeMillis() + 15_000
@@ -167,9 +184,9 @@ class LivePageTest {
     }
 
     /** A little server on a loopback: what each request was, and an answer by its path. */
-    private class Server(port: Int = 0, private val answer: (String) -> String) : AutoCloseable {
+    private class Server(port: Int = 0, at: InetAddress = InetAddress.getByName("127.0.0.1"), private val answer: (String) -> String) : AutoCloseable {
         val asked = CopyOnWriteArrayList<String>()
-        val socket = ServerSocket(port, 20, InetAddress.getByName("127.0.0.1"))
+        val socket = ServerSocket(port, 20, at)
 
         init {
             thread(isDaemon = true) {
@@ -281,6 +298,85 @@ class LivePageTest {
             assertEquals(null, page.error)
             assertEquals(null, page.outside)
         }
+    }
+
+    private val chooser = """<!doctype html><meta name="viewport" content="width=device-width"><title>Files</title><style>input{display:block;width:200px;height:60px}</style><input type="file" multiple
+        onchange="Promise.all([...this.files].map(async f => f.name + '=' + await f.text())).then(a => { window.got = a.join() })">"""
+
+    private var onScreen by mutableStateOf<LivePage?>(null)
+
+    private fun LivePage.show() {
+        if (onScreen == null) compose.setContent { AppTheme { Choosing(picker) { onScreen?.let { key(it) { PageWeb(it, colors) } } } } }
+        compose.runOnUiThread { onScreen = this }
+        compose.waitForIdle()
+        until("the page to be laid out") { js("innerWidth > 0 && (document.querySelector('input')?.getBoundingClientRect().width || 0) > 0") == "true" }
+    }
+
+    private val picker = FakePicker()
+
+    /** The attach button of flows, whose page is served on the Mac's loopback. */
+    @Test
+    fun aPageOfTheMacsLoopbackGetsTheFilesTheOwnerChose() = Server { chooser }.use { mac ->
+        val page = open(PageSpec(PageSource.Forwarded("http://127.0.0.1:7420/"), javascript = true), dial = mac::dial)
+        page.waitFor("document.title === 'Files'")
+        page.show()
+        page.js("document.querySelector('input').click()")
+        Thread.sleep(1_000)
+        assertEquals("a script alone asks for nothing", 0, picker.asked)
+
+        page.tap("input")
+        untilDrawn("the picker") { picker.asked == 1 }
+        picker.choose(emptyList())
+        untilDrawn("the end of the choice") { page.choosing == null }
+        // a WebView whose question was never answered asks no more
+        page.tap("input")
+        untilDrawn("the picker again") { picker.asked == 2 }
+        picker.choose(listOf(document("one.txt", "first"), document("two.txt", "second")))
+        page.waitFor("window.got === 'one.txt=first,two.txt=second'")
+    }
+
+    @Test
+    fun noOtherPageAsksForFiles() {
+        // not a loopback: a page of the Mac may be led there, and this phone's own ports are closed to it
+        val near = NetworkInterface.getNetworkInterfaces().asSequence().flatMap { it.inetAddresses.asSequence() }.first { it is Inet4Address && !it.isLoopbackAddress }
+        Server(at = near) { chooser }.use { elsewhere ->
+            val address = "http://${near.hostAddress}:${elsewhere.socket.localPort}/"
+            Server { "<title>Home</title>" }.use { mac ->
+                val led = open(PageSpec(PageSource.Forwarded("http://127.0.0.1:7420/"), javascript = true, browse = true), dial = mac::dial)
+                led.waitFor("document.title === 'Home'")
+                led.js("location.href = '$address'")
+                // a page that is just leaving does not answer
+                until("the other site") { led.heading == "Files" }
+                for (page in listOf(led, open(PageSpec(PageSource.Url(address), javascript = true)))) {
+                    page.waitFor("document.title === 'Files'")
+                    page.asksForNothing()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun anHtmlFileOfTheMacDoesNotAskForFiles() = file(chooser, js = true).asksForNothing()
+
+    private fun LivePage.asksForNothing() {
+        show()
+        // an HTML file's page is not given the click on a file input (PlainPages), but it could ask without one
+        js("document.querySelector('input').addEventListener('touchend', e => { e.target.showPicker(); window.pressed = true })")
+        tap("input")
+        waitFor("window.pressed === true")
+        Thread.sleep(1_000)
+        compose.waitForIdle()
+        assertEquals("${spec.source}", 0, picker.asked)
+        assertEquals(null, choosing)
+    }
+
+    /** A document of this phone, as the system's picker names one. */
+    private fun document(name: String, text: String): Uri {
+        val files = instrumentation.targetContext.contentResolver
+        val uri = checkNotNull(files.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, name) }))
+        documents += uri
+        files.openOutputStream(uri)!!.use { it.write(text.toByteArray()) }
+        return uri
     }
 
     @Test

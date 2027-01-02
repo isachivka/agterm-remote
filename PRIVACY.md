@@ -57,6 +57,7 @@ key, which is why an uninstall means pairing again.
 - **Nearby devices (Bluetooth connect)** — requested only for AirPods mic to control voice input on a connected headset. The app does not scan for nearby devices.
 - **Microphone** — to capture speech in the voice panel or in user-enabled headset mode while locked. Terminal features work without microphone access.
 - **Foreground service for microphone and playback** — to keep headset controls and voice replies available with the screen off.
+- **Foreground service, for up to three minutes** — to keep a page of the Mac connected while you choose files for it in the system's picker.
 - **Modify audio settings** — to select the headset for communication and release it when the mode stops.
 - **Wake lock** — to keep the CPU running for up to ten minutes after a press without turning on the screen.
 - **Camera** — to read the pairing QR code, and for nothing else. Frames are analysed in memory as
